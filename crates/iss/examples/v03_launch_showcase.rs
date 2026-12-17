@@ -17,6 +17,11 @@
 //! Deterministic 1920x1080 film at 60 fps, rendered offscreen and piped into ffmpeg:
 //!     cargo run --release -p iss --example v03_launch_showcase -- --record-mp4 demo.mp4
 //!
+//! The square 1080x1080 cut for phone feeds: a 720x720 stage at 1.5x, bigger small type, every
+//! beat filling about four fifths of the frame, and an 18 s timeline with longer looks. `--square`
+//! also applies to `--stills` and `--bench-wipe`:
+//!     cargo run --release -p iss --example v03_launch_showcase -- --square --record-mp4 sq.mp4
+//!
 //! PNG stills sampled from the same timeline:
 //!     cargo run --release -p iss --example v03_launch_showcase -- --stills 0.6,2.2 --out-dir /tmp/s
 //!
@@ -51,10 +56,313 @@ use iss::typed::*;
 // Film and stage
 // ============================================================================
 
-const FILM_W: u32 = 1920;
-const FILM_H: u32 = 1080;
 const FILM_FPS: u32 = 60;
-const FILM_SECONDS: f32 = 15.0;
+
+/// One cut of the film: its frame, how many device pixels each stage pixel covers, its length,
+/// and every placement that changes between cuts. The 16:9 cut lays a 1920x1080 stage out 1:1.
+/// The square cut renders a 720x720 stage at 1.5x into 1080x1080, with larger small type, a
+/// tighter dial, a wider capsule, a stacked end frame and a slower hand, so every beat fills
+/// about four fifths of a phone-width frame and every word reads at 360 px.
+#[derive(Debug, Clone, Copy)]
+struct Geo {
+    film_w: u32,
+    film_h: u32,
+    /// Device pixels per stage pixel. A multiple of 1/16, so the 16 px dither cells land on
+    /// whole device pixels and adjacent rows never leave a seam.
+    scale: f32,
+    film_seconds: f32,
+    /// Small UI type (labels, readouts, chips) is set this much larger.
+    type_scale: f32,
+
+    // Beat 1: the deck.
+    mouth_y: f32,
+    peek_rest: [f32; 4],
+    peek_fan: [f32; 4],
+
+    // Beat 2: the lens.
+    lens_y: f32,
+    disc_d: f32,
+    tick_r_in: f32,
+    tick_minor: f32,
+    tick_major: f32,
+    knob_r: f32,
+    /// Readout digits and their unit, in px.
+    readout_px: (f32, f32),
+    /// Bands behind the lens as (cx, dy from the lens center, w, h).
+    strata: [(f32, f32, f32, f32); 4],
+    toggle_y: f32,
+    toggle_w: f32,
+    toggle_h: f32,
+
+    // Beat 3: the capsule.
+    chip_w: f32,
+    chip_h: f32,
+    chip_x: [f32; 4],
+    pill_w: f32,
+    pill_h: f32,
+    pill_cat: f32,
+    /// The cat's inset from the pill's left end, and its gap to the label.
+    pill_inset: f32,
+    pill_gap: f32,
+    pill_pad_r: f32,
+    /// Sideways reach of the ship sparks, as a share of the 16:9 reach, so none leaves the frame.
+    spark_spread: f32,
+    /// Seconds from the ship to the closer.
+    ship_to_closer: f32,
+
+    // Beat 4: the closer. Rows are stage y of each block's center.
+    mark_y: f32,
+    mark_cat: f32,
+    mark_gap: f32,
+    /// Rendered width of the "ISS" word, its gap and the version pill (measured from frames),
+    /// plus the cat art's own side margin, so the visible lockup centers on the frame.
+    mark_text_w: f32,
+    mark_word_px: f32,
+    /// Version pill text size and height.
+    mark_pill: (f32, f32),
+    headline: &'static [&'static str],
+    headline_px: f32,
+    headline_y: f32,
+    lede: &'static [&'static str],
+    lede_px: f32,
+    lede_y: f32,
+    /// The two actions sit side by side, or stack so neither shrinks.
+    stacked: bool,
+    /// Action text size and pill height.
+    action: (f32, f32),
+    actions_y: f32,
+    /// The orbit rings share a center near the headline, as on the site.
+    orbit_y: f32,
+    orbit_r: [f32; 2],
+    field_cell: f32,
+    /// The pixel field's corner wedges as (u0, v0, base, peak, from the bottom edge).
+    wedges: [(f32, f32, f32, f32, bool); 3],
+    /// Seconds since the shipped capsule began to dissolve when paper starts to dither back in.
+    outro_at: f32,
+
+    hand: Hand,
+    /// Extra seconds the hand rests at moments of the 16:9 script, as (script time, extra).
+    /// Every pause sits where the hand is still, so no gesture changes speed.
+    dwell: [(f32, f32); 5],
+}
+
+/// Where the scripted hand goes, in stage space.
+#[derive(Debug, Clone, Copy)]
+struct Hand {
+    /// Off stage, where it enters and leaves.
+    rest: (f32, f32),
+    exit: (f32, f32),
+    /// Over the deck, then over the back card.
+    hover_a: (f32, f32),
+    hover_b: (f32, f32),
+    /// Where it grabs the front card, and where it lets go.
+    grab: (f32, f32),
+    lift: (f32, f32),
+    /// Its clicks on the Carbon toggle and the release capsule, clear of their labels.
+    toggle: (f32, f32),
+    pill: (f32, f32),
+}
+
+impl Geo {
+    fn deck_pivot_y(&self) -> f32 {
+        self.mouth_y + 40.0
+    }
+
+    fn pill_pad_l(&self) -> f32 {
+        self.pill_inset + self.pill_cat + self.pill_gap
+    }
+
+    /// Film time of the moment the 16:9 script places at `t`: later by every pause before it.
+    fn time(&self, t: f32) -> f32 {
+        t + self
+            .dwell
+            .iter()
+            .filter(|(at, _)| t > *at)
+            .map(|(_, extra)| extra)
+            .sum::<f32>()
+    }
+
+    /// When the closer begins: the hold, the ship, then the shipped capsule's short bow.
+    fn closer_at(&self) -> f32 {
+        self.time(8.70) + HOLD_SECONDS + self.ship_to_closer
+    }
+}
+
+const WIDE: Geo = Geo {
+    film_w: 1920,
+    film_h: 1080,
+    scale: 1.0,
+    film_seconds: 15.0,
+    type_scale: 1.0,
+    mouth_y: -18.0,
+    peek_rest: [146.0, 110.0, 74.0, 38.0],
+    peek_fan: [246.0, 182.0, 118.0, 54.0],
+    lens_y: -46.0,
+    disc_d: 452.0,
+    tick_r_in: 248.0,
+    tick_minor: 10.0,
+    tick_major: 19.0,
+    knob_r: 257.0,
+    readout_px: (92.0, 28.0),
+    strata: [
+        (-74.0, -132.0, 760.0, 96.0),
+        (118.0, -18.0, 620.0, 96.0),
+        (-46.0, 96.0, 700.0, 96.0),
+        (164.0, 210.0, 380.0, 96.0),
+    ],
+    toggle_y: 306.0,
+    toggle_w: 172.0,
+    toggle_h: 58.0,
+    chip_w: 148.0,
+    chip_h: 52.0,
+    chip_x: [-243.0, -81.0, 81.0, 243.0],
+    pill_w: 520.0,
+    pill_h: 104.0,
+    pill_cat: 42.0,
+    pill_inset: 32.0,
+    pill_gap: 18.0,
+    pill_pad_r: 36.0,
+    spark_spread: 1.0,
+    ship_to_closer: 1.10,
+    mark_y: -190.0,
+    mark_cat: 96.0,
+    mark_gap: 16.0,
+    mark_text_w: 202.0,
+    mark_word_px: 68.0,
+    mark_pill: (19.0, 34.0),
+    headline: &["Tailwind for native Rust."],
+    headline_px: 100.0,
+    headline_y: -66.0,
+    lede: &[
+        "Style native Iced apps with the Tailwind classes you already know,",
+        "checked before your app compiles.",
+    ],
+    lede_px: 28.0,
+    lede_y: 50.0,
+    stacked: false,
+    action: (23.0, 70.0),
+    actions_y: 160.0,
+    orbit_y: 10.0,
+    orbit_r: [304.0, 512.0],
+    field_cell: 24.0,
+    wedges: [
+        (0.50, 0.62, 0.08, 0.46, false),
+        (0.64, 0.40, 0.08, 0.46, false),
+        (0.72, 0.42, 0.08, 0.40, true),
+    ],
+    outro_at: 3.42,
+    hand: Hand {
+        rest: (760.0, 520.0),
+        exit: (840.0, 610.0),
+        hover_a: (214.0, -108.0),
+        hover_b: (-186.0, -226.0),
+        grab: (40.0, -48.0),
+        lift: (58.0, -300.0),
+        toggle: (61.0, 321.0),
+        pill: (64.0, 6.0),
+    },
+    dwell: [(0.0, 0.0); 5],
+};
+
+const SQUARE: Geo = Geo {
+    film_w: 1080,
+    film_h: 1080,
+    scale: 1.5,
+    film_seconds: 18.0,
+    type_scale: 1.41,
+    mouth_y: 10.0,
+    peek_rest: [176.0, 134.0, 92.0, 50.0],
+    peek_fan: [276.0, 202.0, 128.0, 62.0],
+    lens_y: -46.0,
+    disc_d: 432.0,
+    tick_r_in: 236.0,
+    tick_minor: 10.0,
+    tick_major: 18.0,
+    knob_r: 245.0,
+    readout_px: (100.0, 32.0),
+    strata: [
+        (-40.0, -124.0, 520.0, 88.0),
+        (56.0, -12.0, 490.0, 88.0),
+        (-30.0, 100.0, 540.0, 88.0),
+        (110.0, 200.0, 340.0, 88.0),
+    ],
+    toggle_y: 264.0,
+    toggle_w: 212.0,
+    toggle_h: 64.0,
+    chip_w: 136.0,
+    chip_h: 60.0,
+    chip_x: [-219.0, -73.0, 73.0, 219.0],
+    pill_w: 576.0,
+    pill_h: 116.0,
+    pill_cat: 50.0,
+    pill_inset: 34.0,
+    pill_gap: 20.0,
+    pill_pad_r: 40.0,
+    spark_spread: 0.55,
+    ship_to_closer: 1.40,
+    mark_y: -255.0,
+    mark_cat: 80.0,
+    mark_gap: 14.0,
+    mark_text_w: 192.0,
+    mark_word_px: 60.0,
+    mark_pill: (20.0, 36.0),
+    headline: &["Tailwind for", "native Rust."],
+    headline_px: 110.0,
+    headline_y: -81.0,
+    lede: &[
+        "Style native Iced apps with Tailwind classes,",
+        "checked before your app compiles.",
+    ],
+    lede_px: 27.0,
+    lede_y: 86.0,
+    stacked: true,
+    action: (27.0, 66.0),
+    actions_y: 222.0,
+    orbit_y: -40.0,
+    orbit_r: [220.0, 330.0],
+    field_cell: 16.0,
+    wedges: [
+        (0.62, 0.25, 0.08, 0.46, false),
+        (0.78, 0.15, 0.08, 0.46, false),
+        (0.76, 0.30, 0.08, 0.40, true),
+    ],
+    outro_at: 4.25,
+    hand: Hand {
+        rest: (420.0, 400.0),
+        exit: (440.0, 430.0),
+        hover_a: (190.0, -100.0),
+        hover_b: (-170.0, -230.0),
+        grab: (40.0, -20.0),
+        lift: (58.0, -250.0),
+        toggle: (72.0, 280.0),
+        pill: (150.0, 8.0),
+    },
+    // Longer looks at the fanned cards, at 29 px of blur and at the capsule before the hold.
+    dwell: [
+        (1.60, 0.5),
+        (2.57, 0.2),
+        (5.80, 0.6),
+        (6.71, 0.2),
+        (8.59, 0.3),
+    ],
+};
+
+/// The cut this process renders, chosen once in `main`; the interactive window is always wide.
+static GEO: std::sync::OnceLock<Geo> = std::sync::OnceLock::new();
+
+fn g() -> &'static Geo {
+    GEO.get().unwrap_or(&WIDE)
+}
+
+/// A small UI type size, scaled up for the cut.
+fn ts(px: f32) -> f32 {
+    (px * g().type_scale).round()
+}
+
+/// Text size for small UI type, scaled for the cut.
+fn type_px(px: f32) -> IssStyle {
+    style().text_px(ts(px))
+}
 
 const INTER_400: &[u8] = include_bytes!("../../iss-parity/assets/fonts/Inter-Regular.otf");
 const INTER_500: &[u8] = include_bytes!("../../iss-parity/assets/fonts/Inter-Medium.otf");
@@ -113,7 +421,6 @@ const FILL_INK: IssColor = IssColor::hex(0x1C1206);
 // Geometry (stage space: origin at the viewport center, y grows downward)
 // ============================================================================
 
-const MOUTH_Y: f32 = -18.0;
 const SLEEVE_W: f32 = 584.0;
 const SLEEVE_H: f32 = 264.0;
 const CARD_W: [f32; 4] = [462.0, 476.0, 489.0, 500.0];
@@ -122,54 +429,9 @@ const CARD_H: f32 = 240.0;
 /// Peek while a card is still inside the pocket, during the entrance and the exit.
 const PEEK_POCKETED: f32 = -12.0;
 const CARD_R: f32 = 30.0;
-const PEEK_REST: [f32; 4] = [146.0, 110.0, 74.0, 38.0];
-const PEEK_FAN: [f32; 4] = [246.0, 182.0, 118.0, 54.0];
-const DECK_PIVOT_Y: f32 = MOUTH_Y + 40.0;
 
-const LENS_Y: f32 = -46.0;
-const DISC_D: f32 = 452.0;
-const TICK_R_IN: f32 = 248.0;
-const TICK_MINOR: f32 = 10.0;
-const TICK_MAJOR: f32 = 19.0;
-const KNOB_R: f32 = 257.0;
 const BLUR_START: f32 = 15.0;
-
-const TOGGLE_Y: f32 = 306.0;
-const TOGGLE_W: f32 = 172.0;
-const TOGGLE_H: f32 = 58.0;
-
-const CHIP_W: f32 = 148.0;
-const CHIP_H: f32 = 52.0;
-const CHIP_X: [f32; 4] = [-243.0, -81.0, 81.0, 243.0];
-const PILL_W: f32 = 520.0;
-const PILL_H: f32 = 104.0;
-const PILL_CAT: f32 = 42.0;
-const PILL_PAD_L: f32 = 32.0 + PILL_CAT + 18.0;
-const PILL_PAD_R: f32 = 36.0;
 const HOLD_SECONDS: f32 = 1.0;
-
-/// The end frame is the landing page's hero, drawn by ISS: the lockup with its version pill, the
-/// headline, the lede and the two actions, over Daylight Glass washes, orbit rings and the
-/// site's corner pixel field. Rows are stage y of each line's center.
-const MARK_Y: f32 = -190.0;
-const MARK_CAT: f32 = 96.0;
-const MARK_GAP: f32 = 16.0;
-/// Rendered width of the "ISS" word, its gap and the version pill (193 px measured from frames),
-/// plus the cat art's own side margin, so the visible lockup centers on the frame.
-const MARK_TEXT_W: f32 = 202.0;
-const HEADLINE_Y: f32 = -66.0;
-const LEDE_Y: f32 = 50.0;
-const ACTIONS_Y: f32 = 160.0;
-/// The orbit rings share a center just under the headline, as on the site.
-const ORBIT_Y: f32 = 10.0;
-const ORBIT_R: [f32; 2] = [304.0, 512.0];
-/// Pixel field cells, the site's 14 px scaled with the copy.
-const FIELD_CELL: f32 = 24.0;
-
-/// Closer timeline, in seconds since the shipped capsule began to dissolve. Daylight dithers in
-/// over carbon, the hero composes, the frame holds for a read, then paper dithers back in from
-/// the cat and covers the frame before the film ends, so the last frame matches the first.
-const OUTRO_AT: f32 = 3.42;
 
 const WIPE_SECONDS: f32 = 1.0;
 /// The wipe front is an ordered dither on a 16 px grid: an 80 px band, five cells deep,
@@ -200,7 +462,7 @@ mod motion {
 
 /// Stage x of the closer lockup's left edge: cat, gap, then the word and its pill, centered.
 fn lockup_left() -> f32 {
-    -(MARK_CAT + MARK_GAP + MARK_TEXT_W) * 0.5
+    -(g().mark_cat + g().mark_gap + g().mark_text_w) * 0.5
 }
 
 // ============================================================================
@@ -377,13 +639,12 @@ fn wedge(t: f32, base: f32, peak: f32) -> Option<f32> {
 
 /// Pixel field density at frame point `(u, v)` in 0..1, the landing page's rule: two nested
 /// wedges in the top-right corner and one in the bottom-right, where overlaps add up and gain a
-/// little extra, capped below solid. The wedge edges run clear of the hero copy.
+/// little extra, capped below solid. Each cut places its wedge edges clear of its copy.
 fn field_density(u: f32, v: f32) -> f32 {
-    let wedges = [
-        wedge((u - 0.50) / 0.50 - v / 0.62, 0.08, 0.46),
-        wedge((u - 0.64) / 0.36 - v / 0.40, 0.08, 0.46),
-        wedge((u - 0.72) / 0.28 - (1.0 - v) / 0.42, 0.08, 0.40),
-    ];
+    let wedges = g().wedges.map(|(u0, v0, base, peak, from_bottom)| {
+        let depth = if from_bottom { 1.0 - v } else { v };
+        wedge((u - u0) / (1.0 - u0) - depth / v0, base, peak)
+    });
     let (sum, hits) = wedges
         .iter()
         .flatten()
@@ -712,7 +973,7 @@ impl Studio {
             sweep: unit((150.0, 1.0)),
             cat_x: Spring::new(0.0, motion::HERO, 0.02),
             cat_y: Spring::new(0.0, motion::HERO, 0.02),
-            cat_size: Spring::new(PILL_CAT, motion::HERO, 0.02),
+            cat_size: Spring::new(g().pill_cat, motion::HERO, 0.02),
             cat_tilt: Spring::new(0.0, (150.0, 0.45), 0.01),
             closer_text: [unit(motion::HERO); 4],
             dawn: unit(motion::DAWN),
@@ -1003,7 +1264,7 @@ impl Studio {
         self.phase = Phase::Lens;
         self.phase_started = self.clock;
         self.front_x.to(0.0);
-        self.front_y.to(LENS_Y);
+        self.front_y.to(g().lens_y);
         self.front_x = Spring {
             k: motion::WEIGHTED.0,
             c: 2.0 * motion::WEIGHTED.1 * motion::WEIGHTED.0.sqrt(),
@@ -1037,10 +1298,10 @@ impl Studio {
         let (cx, cy) = self.pill_cat_center();
         self.cat_x.snap(cx);
         self.cat_y.snap(cy);
-        self.cat_size.snap(PILL_CAT);
-        self.cat_x.to(lockup_left() + MARK_CAT * 0.5);
-        self.cat_y.to(MARK_Y);
-        self.cat_size.to(MARK_CAT);
+        self.cat_size.snap(g().pill_cat);
+        self.cat_x.to(lockup_left() + g().mark_cat * 0.5);
+        self.cat_y.to(g().mark_y);
+        self.cat_size.to(g().mark_cat);
         self.cat_tilt.kick(-60.0);
     }
 
@@ -1112,7 +1373,7 @@ impl Studio {
                 }
                 if since >= 0.14 && !self.capsule_wiped {
                     self.capsule_wiped = true;
-                    self.start_wipe(Point::new(0.0, TOGGLE_Y), true);
+                    self.start_wipe(Point::new(0.0, g().toggle_y), true);
                 }
                 for i in 0..3 {
                     if since >= 0.30 + 0.06 * i as f32 {
@@ -1135,7 +1396,7 @@ impl Studio {
                         self.closer_text[i].to(1.0);
                     }
                 }
-                if since >= OUTRO_AT {
+                if since >= g().outro_at {
                     self.start_outro(self.cat_point());
                 }
                 // The closing wipe has landed on paper: start over, exactly like frame 0.
@@ -1168,7 +1429,7 @@ impl Studio {
             if since_ship >= 0.22 {
                 self.sweep.to(1.0);
             }
-            if since_ship >= 1.10 {
+            if since_ship >= g().ship_to_closer {
                 self.enter_closer();
             }
             return;
@@ -1199,7 +1460,7 @@ impl Studio {
             Some(p) => {
                 self.fan.to(1.0);
                 let nx = (p.x / 300.0).clamp(-1.0, 1.0);
-                let ny = ((p.y - DECK_PIVOT_Y) / 280.0).clamp(-1.0, 1.0);
+                let ny = ((p.y - g().deck_pivot_y()) / 280.0).clamp(-1.0, 1.0);
                 self.tilt_y.to(nx * 7.0);
                 self.tilt_x.to(-ny * 5.5);
                 let hovered = self.hovered_card(p);
@@ -1289,13 +1550,13 @@ impl Studio {
     }
 
     fn card_peek(&self, i: usize) -> f32 {
-        let peek = lerp(PEEK_REST[i], PEEK_FAN[i], self.fan.x) + self.lift[i].x;
+        let peek = lerp(g().peek_rest[i], g().peek_fan[i], self.fan.x) + self.lift[i].x;
         let risen = lerp(PEEK_POCKETED, peek, self.card_rise[i].x);
         lerp(risen, PEEK_POCKETED, self.deck_exit.x)
     }
 
     fn card_top(&self, i: usize) -> f32 {
-        MOUTH_Y + self.sleeve_offset() - self.card_peek(i)
+        g().mouth_y + self.sleeve_offset() - self.card_peek(i)
     }
 
     fn front_layout_center(&self) -> (f32, f32) {
@@ -1303,8 +1564,8 @@ impl Studio {
     }
 
     fn front_rest_center(&self) -> (f32, f32) {
-        let peek = lerp(PEEK_REST[3], PEEK_FAN[3], self.fan.target);
-        (0.0, MOUTH_Y - peek + CARD_H * 0.5)
+        let peek = lerp(g().peek_rest[3], g().peek_fan[3], self.fan.target);
+        (0.0, g().mouth_y - peek + CARD_H * 0.5)
     }
 
     fn front_center(&self) -> (f32, f32) {
@@ -1317,12 +1578,12 @@ impl Studio {
 
     fn deck_hit(&self, p: Point) -> bool {
         p.x.abs() < SLEEVE_W * 0.5 + 10.0
-            && p.y > MOUTH_Y - PEEK_FAN[0] - 20.0
-            && p.y < MOUTH_Y + SLEEVE_H + 10.0
+            && p.y > g().mouth_y - g().peek_fan[0] - 20.0
+            && p.y < g().mouth_y + SLEEVE_H + 10.0
     }
 
     fn hovered_card(&self, p: Point) -> Option<usize> {
-        if p.y > MOUTH_Y + 8.0 {
+        if p.y > g().mouth_y + 8.0 {
             return None;
         }
         (0..4)
@@ -1332,31 +1593,32 @@ impl Studio {
 
     fn front_hit(&self, p: Point) -> bool {
         let top = self.card_top(3);
-        p.x.abs() < CARD_W[3] * 0.5 && p.y >= top - 6.0 && p.y <= MOUTH_Y + 24.0
+        p.x.abs() < CARD_W[3] * 0.5 && p.y >= top - 6.0 && p.y <= g().mouth_y + 24.0
     }
 
     fn dial_ring_hit(&self, p: Point) -> bool {
-        let r = ((p.x).powi(2) + (p.y - LENS_Y).powi(2)).sqrt();
-        r > DISC_D * 0.5 - 30.0 && r < KNOB_R + 46.0
+        let r = ((p.x).powi(2) + (p.y - g().lens_y).powi(2)).sqrt();
+        r > g().disc_d * 0.5 - 30.0 && r < g().knob_r + 46.0
     }
 
     fn toggle_hit(&self, p: Point) -> bool {
-        p.x.abs() < TOGGLE_W * 0.5 + 6.0 && (p.y - TOGGLE_Y).abs() < TOGGLE_H * 0.5 + 6.0
+        p.x.abs() < g().toggle_w * 0.5 + 6.0
+            && (p.y - g().toggle_y).abs() < g().toggle_h * 0.5 + 6.0
     }
 
     fn pill_hit(&self, p: Point) -> bool {
-        p.x.abs() < PILL_W * 0.5 && p.y.abs() < PILL_H * 0.5 + 4.0
+        p.x.abs() < g().pill_w * 0.5 && p.y.abs() < g().pill_h * 0.5 + 4.0
     }
 
     /// Dial value (blur in px, one tick per px) from the pointer angle, 0 at twelve o'clock.
     fn value_from_pointer(&self, p: Point) -> f32 {
-        let a = (p.y - LENS_Y).atan2(p.x).to_degrees();
+        let a = (p.y - g().lens_y).atan2(p.x).to_degrees();
         let from_top = (a + 90.0).rem_euclid(360.0);
         (from_top / 6.0).clamp(2.0, 58.0)
     }
 
     fn pill_cat_center(&self) -> (f32, f32) {
-        (-PILL_W * 0.5 + 32.0 + PILL_CAT * 0.5, 0.0)
+        (-g().pill_w * 0.5 + g().pill_inset + g().pill_cat * 0.5, 0.0)
     }
 
     // ------------------------------------------------------------------------
@@ -1504,7 +1766,7 @@ impl Studio {
     /// Tilt every deck element around one shared pivot so the deck reads as one 3D object.
     fn deck_tilt(&self, left: f32, top: f32) -> IssStyle {
         let pivot_x = self.size.width * 0.5;
-        let pivot_y = self.size.height * 0.5 + DECK_PIVOT_Y + self.sleeve_offset();
+        let pivot_y = self.size.height * 0.5 + g().deck_pivot_y() + self.sleeve_offset();
         let mut s = style();
         if self.tilt_x.x.abs() > 0.01 || self.tilt_y.x.abs() > 0.01 {
             s = s
@@ -1531,7 +1793,7 @@ impl Studio {
         }
         let front_above_sleeve = self.front_free && {
             let (_, cy) = self.front_center();
-            cy + CARD_H * 0.5 < MOUTH_Y + self.sleeve_offset() + 4.0
+            cy + CARD_H * 0.5 < g().mouth_y + self.sleeve_offset() + 4.0
         };
         if !front_above_sleeve && self.phase == Phase::Deck {
             self.push_front_card(layers);
@@ -1562,13 +1824,15 @@ impl Studio {
             [
                 text_tw(
                     label,
-                    tw!("text-[17px] font-semibold tracking-tight whitespace-nowrap")
+                    tw!("font-semibold tracking-tight whitespace-nowrap")
+                        .merge(type_px(17.0))
                         .merge(style().text_color(ink)),
                 )
                 .into(),
                 text_tw(
                     readout,
-                    tw!("text-[15px] font-medium tabular-nums whitespace-nowrap")
+                    tw!("font-medium tabular-nums whitespace-nowrap")
+                        .merge(type_px(15.0))
                         .merge(style().text_color(alpha(ink, 0.72))),
                 )
                 .into(),
@@ -1591,22 +1855,25 @@ impl Studio {
 
     fn sleeve(&self, opacity: f32) -> Element<'_, Message> {
         let off = self.sleeve_offset();
-        let cy = MOUTH_Y + off + SLEEVE_H * 0.5;
+        let cy = g().mouth_y + off + SLEEVE_H * 0.5;
         let left = self.size.width * 0.5 - SLEEVE_W * 0.5;
-        let top = self.size.height * 0.5 + MOUTH_Y + off;
+        let top = self.size.height * 0.5 + g().mouth_y + off;
         // Leaving, the sleeve drops back in depth: it shrinks and defocuses as it fades.
         let scale = lerp(0.95, 1.0, self.sleeve_in.x) * lerp(1.0, 0.9, self.deck_exit.x);
         let brand = row_tw(
             [
                 text_tw(
                     "iss",
-                    tw!("text-[20px] font-semibold tracking-tight")
+                    tw!("font-semibold tracking-tight")
+                        .merge(type_px(20.0))
                         .merge(style().text_color(SLEEVE_INK)),
                 )
                 .into(),
                 text_tw(
                     "studio deck",
-                    tw!("text-[15px] font-medium").merge(style().text_color(SLEEVE_INK)),
+                    tw!("font-medium")
+                        .merge(type_px(15.0))
+                        .merge(style().text_color(SLEEVE_INK)),
                 )
                 .into(),
             ],
@@ -1620,7 +1887,8 @@ impl Studio {
                         brand,
                         text_tw(
                             "0.3.0",
-                            tw!("text-[15px] font-medium tabular-nums")
+                            tw!("font-medium tabular-nums")
+                                .merge(type_px(15.0))
                                 .merge(style().text_color(SLEEVE_INK)),
                         )
                         .into(),
@@ -1686,12 +1954,14 @@ impl Studio {
                     [
                         text_tw(
                             "Glass",
-                            tw!("text-[17px] font-semibold tracking-tight whitespace-nowrap text-[#141619]"),
+                            tw!("font-semibold tracking-tight whitespace-nowrap text-[#141619]")
+                                .merge(type_px(17.0)),
                         )
                         .into(),
                         text_tw(
                             format!("{:.0} px", self.blur.x),
-                            tw!("text-[15px] font-medium tabular-nums whitespace-nowrap text-[#5A606A]"),
+                            tw!("font-medium tabular-nums whitespace-nowrap text-[#5A606A]")
+                                .merge(type_px(15.0)),
                         )
                         .into(),
                     ],
@@ -1702,11 +1972,13 @@ impl Studio {
                     [
                         box_tw(
                             Space::new(),
-                            tw!("w-[10px] h-[10px] rounded-full bg-[#38BDF8]"),
+                            tw!("rounded-full bg-[#38BDF8]")
+                                .merge(style().w_px(ts(10.0)).h_px(ts(10.0))),
                         ),
                         text_tw(
                             "Pull to look through",
-                            tw!("text-[15px] font-medium whitespace-nowrap text-[#5A606A]"),
+                            tw!("font-medium whitespace-nowrap text-[#5A606A]")
+                                .merge(type_px(15.0)),
                         )
                         .into(),
                     ],
@@ -1735,22 +2007,22 @@ impl Studio {
         let merge = self.merge.x;
 
         // Card to disc, then disc to the "Glass" chip, then chip into the release pill.
-        let mut w = lerp(CARD_W[3], DISC_D, m);
-        let mut h = lerp(CARD_H, DISC_D, m);
-        let mut radius = lerp(CARD_R, DISC_D * 0.5, m);
+        let mut w = lerp(CARD_W[3], g().disc_d, m);
+        let mut h = lerp(CARD_H, g().disc_d, m);
+        let mut radius = lerp(CARD_R, g().disc_d * 0.5, m);
         let mut x = cx;
         let mut y = cy;
         if exit > 0.0 {
-            w = lerp(w, CHIP_W, exit);
-            h = lerp(h, CHIP_H, exit);
-            radius = lerp(radius, CHIP_H * 0.5, exit);
-            x = lerp(x, CHIP_X[3], exit);
+            w = lerp(w, g().chip_w, exit);
+            h = lerp(h, g().chip_h, exit);
+            radius = lerp(radius, g().chip_h * 0.5, exit);
+            x = lerp(x, g().chip_x[3], exit);
             y = lerp(y, 0.0, exit);
         }
         if merge > 0.0 {
-            w = lerp(w, PILL_W, merge);
-            h = lerp(h, PILL_H, merge);
-            radius = lerp(radius, PILL_H * 0.5, merge);
+            w = lerp(w, g().pill_w, merge);
+            h = lerp(h, g().pill_h, merge);
+            radius = lerp(radius, g().pill_h * 0.5, merge);
             x = lerp(x, 0.0, merge);
         }
 
@@ -1788,19 +2060,21 @@ impl Studio {
             [
                 text_tw(
                     "Backdrop blur",
-                    tw!("text-[16px] font-medium whitespace-nowrap")
+                    tw!("font-medium whitespace-nowrap")
+                        .merge(type_px(16.0))
                         .merge(style().text_color(muted)),
                 )
                 .into(),
                 row_tw(
                     [
-                        rolling_number(self.readout.x.max(0.0), 2, 92.0, ink),
+                        rolling_number(self.readout.x.max(0.0), 2, g().readout_px.0, ink),
                         box_tw(
                             text_tw(
                                 "px",
-                                tw!("text-[28px] font-medium").merge(style().text_color(muted)),
+                                tw!("font-medium")
+                                    .merge(style().text_px(g().readout_px.1).text_color(muted)),
                             ),
-                            tw!("pb-[18px]"),
+                            style().pb_px(g().readout_px.0 * 0.195),
                         ),
                     ],
                     tw!("items-end gap-1.5"),
@@ -1812,13 +2086,13 @@ impl Studio {
             [
                 box_tw(
                     Space::new(),
-                    tw!(
-                        "w-[12px] h-[12px] rounded-full bg-[#E9F7FE] shadow-[0_0_0_3px_rgba(56,189,248,0.35)]"
-                    ),
+                    tw!("rounded-full bg-[#E9F7FE] shadow-[0_0_0_3px_rgba(56,189,248,0.35)]")
+                        .merge(style().w_px(ts(12.0)).h_px(ts(12.0))),
                 ),
                 text_tw(
                     "Glass",
-                    tw!("text-[17px] font-semibold tracking-tight whitespace-nowrap")
+                    tw!("font-semibold tracking-tight whitespace-nowrap")
+                        .merge(type_px(17.0))
                         .merge(style().text_color(CARBON_INK)),
                 )
                 .into(),
@@ -1882,12 +2156,9 @@ impl Studio {
 
     fn strata_rect(&self, i: usize) -> (f32, f32, f32, f32, IssColor) {
         // Crisp geometric bands behind the lens: (cx, cy, w, h, color).
-        match i {
-            0 => (-74.0, LENS_Y - 132.0, 760.0, 96.0, ICE),
-            1 => (118.0, LENS_Y - 18.0, 620.0, 96.0, AMBER),
-            2 => (-46.0, LENS_Y + 96.0, 700.0, 96.0, VERMILION),
-            _ => (164.0, LENS_Y + 210.0, 380.0, 96.0, PAPER_INK),
-        }
+        let (cx, dy, w, h) = g().strata[i];
+        let color = [ICE, AMBER, VERMILION, PAPER_INK][i];
+        (cx, g().lens_y + dy, w, h, color)
     }
 
     fn push_strata<'a>(&'a self, layers: &mut Vec<Element<'a, Message>>) {
@@ -1911,17 +2182,17 @@ impl Studio {
                 let c = self.chips[i].x;
                 let merge = self.merge.x;
                 if c > 0.0 {
-                    x = lerp(x, CHIP_X[i], c);
+                    x = lerp(x, g().chip_x[i], c);
                     y = lerp(y, 0.0, c);
-                    w = lerp(w, CHIP_W, c);
-                    h = lerp(h, CHIP_H, c);
+                    w = lerp(w, g().chip_w, c);
+                    h = lerp(h, g().chip_h, c);
                     fill = mix(color, CARBON_RAISED, smoothstep(0.74, 0.97, c));
                     label_alpha = smoothstep(0.82, 1.0, c) * (1.0 - smoothstep(0.05, 0.45, merge));
                 }
                 if merge > 0.0 {
                     x = lerp(x, 0.0, merge);
-                    w = lerp(w, PILL_W, merge);
-                    h = lerp(h, PILL_H, merge);
+                    w = lerp(w, g().pill_w, merge);
+                    h = lerp(h, g().pill_h, merge);
                 }
                 if merge > 0.999 {
                     continue;
@@ -1939,11 +2210,16 @@ impl Studio {
                 [
                     box_tw(
                         Space::new(),
-                        style().w_px(12.0).h_px(12.0).rounded_full().bg(color),
+                        style()
+                            .w_px(ts(12.0))
+                            .h_px(ts(12.0))
+                            .rounded_full()
+                            .bg(color),
                     ),
                     text_tw(
                         label,
-                        tw!("text-[17px] font-semibold tracking-tight whitespace-nowrap")
+                        tw!("font-semibold tracking-tight whitespace-nowrap")
+                            .merge(type_px(17.0))
                             .merge(style().text_color(CARBON_INK)),
                     )
                     .into(),
@@ -1975,7 +2251,7 @@ impl Studio {
         if reveal <= 0.002 || fade <= 0.002 {
             return;
         }
-        let dark = self.darkness_at(Point::new(0.0, LENS_Y));
+        let dark = self.darkness_at(Point::new(0.0, g().lens_y));
         let active_color = mix(IssColor::hex(0x0EA5E9), ICE, dark);
         let idle_color = mix(
             IssColor::rgba(20, 22, 25, 64),
@@ -1990,14 +2266,18 @@ impl Studio {
             .map(|k| {
                 let deg = k as f32 * 6.0;
                 let a = (deg - 90.0).to_radians();
-                let len = if k % 5 == 0 { TICK_MAJOR } else { TICK_MINOR };
+                let len = if k % 5 == 0 {
+                    g().tick_major
+                } else {
+                    g().tick_minor
+                };
                 let (width, color) = if (k as f32) <= value + 0.001 {
                     (2.5, active_color)
                 } else {
                     (2.0, idle_color)
                 };
-                let mid = TICK_R_IN + len * 0.5;
-                let (cx, cy) = (a.cos() * mid, LENS_Y + a.sin() * mid);
+                let mid = g().tick_r_in + len * 0.5;
+                let (cx, cy) = (a.cos() * mid, g().lens_y + a.sin() * mid);
                 // The box runs along the radius; round caps add half the stroke at each end.
                 let (w, h) = (width, len + width);
                 let s = match k % 15 {
@@ -2013,8 +2293,8 @@ impl Studio {
         let knob = self.knob_in.x;
         if knob > 0.002 {
             let a = (value * 6.0 - 90.0).to_radians();
-            let kx = a.cos() * KNOB_R;
-            let ky = LENS_Y + a.sin() * KNOB_R;
+            let kx = a.cos() * g().knob_r;
+            let ky = g().lens_y + a.sin() * g().knob_r;
             let grip = if self.knob_drag { 1.0 } else { 0.0 };
             let d = 30.0 + 4.0 * grip;
             let knob_fill = mix(IssColor::hex(0xFFFFFF), CARBON_INK, dark);
@@ -2038,9 +2318,11 @@ impl Studio {
         if t <= 0.002 {
             return;
         }
-        let dark = self.darkness_at(Point::new(0.0, TOGGLE_Y));
+        let dark = self.darkness_at(Point::new(0.0, g().toggle_y));
         let bg = mix(PAPER_CARD, CARBON_RAISED, dark);
         let ink = mix(PAPER_INK, CARBON_INK, dark);
+        // A crescent: a disc of ink with a disc of the pill's own fill biting into it.
+        let k = ts(18.0) / 18.0;
         let moon = stack_tw(
             [
                 box_tw(
@@ -2049,8 +2331,8 @@ impl Studio {
                         .absolute()
                         .left_px(0.0)
                         .top_px(0.0)
-                        .w_px(18.0)
-                        .h_px(18.0)
+                        .w_px(18.0 * k)
+                        .h_px(18.0 * k)
                         .rounded_full()
                         .bg(ink),
                 ),
@@ -2058,22 +2340,23 @@ impl Studio {
                     Space::new(),
                     style()
                         .absolute()
-                        .left_px(6.5)
-                        .top_px(-3.5)
-                        .w_px(15.0)
-                        .h_px(15.0)
+                        .left_px(6.5 * k)
+                        .top_px(-3.5 * k)
+                        .w_px(15.0 * k)
+                        .h_px(15.0 * k)
                         .rounded_full()
                         .bg(bg),
                 ),
             ],
-            style().relative().w_px(18.0).h_px(18.0),
+            style().relative().w_px(18.0 * k).h_px(18.0 * k),
         );
         let content = row_tw(
             [
                 moon,
                 text_tw(
                     "Carbon",
-                    tw!("text-[18px] font-semibold tracking-tight whitespace-nowrap")
+                    tw!("font-semibold tracking-tight whitespace-nowrap")
+                        .merge(type_px(18.0))
                         .merge(style().text_color(ink)),
                 )
                 .into(),
@@ -2091,7 +2374,7 @@ impl Studio {
         layers.push(box_tw(
             content,
             tw!("rounded-full").merge(depth).merge(
-                self.at(0.0, TOGGLE_Y + lift, TOGGLE_W, TOGGLE_H)
+                self.at(0.0, g().toggle_y + lift, g().toggle_w, g().toggle_h)
                     .bg(bg)
                     .opacity_f32(clamp01(t * 1.3))
                     .scale_factor(scale),
@@ -2113,7 +2396,8 @@ impl Studio {
         let word = |text: &'static str, color: IssColor| -> Element<'static, Message> {
             text_tw(
                 text,
-                tw!("text-[22px] font-semibold tracking-tight whitespace-nowrap")
+                tw!("font-semibold tracking-tight whitespace-nowrap")
+                    .merge(type_px(22.0))
                     .merge(style().text_color(color)),
             )
             .into()
@@ -2128,8 +2412,8 @@ impl Studio {
                     .absolute()
                     .inset_0()
                     .items_center()
-                    .pl_px(PILL_PAD_L)
-                    .pr_px(PILL_PAD_R)
+                    .pl_px(g().pill_pad_l())
+                    .pr_px(g().pill_pad_r)
                     .opacity_f32(clamp01(opacity))
                     .translate_y_px(dy),
             )
@@ -2141,7 +2425,8 @@ impl Studio {
         );
         let percent = text_tw(
             format!("{:.0}%", (self.hold * 100.0).floor()),
-            tw!("text-[22px] font-semibold tabular-nums whitespace-nowrap")
+            tw!("font-semibold tabular-nums whitespace-nowrap")
+                .merge(type_px(22.0))
                 .merge(style().text_color(ink)),
         );
         let shipping = layer(
@@ -2158,7 +2443,8 @@ impl Studio {
         );
         let version = text_tw(
             "0.3.0",
-            tw!("text-[22px] font-semibold tabular-nums whitespace-nowrap")
+            tw!("font-semibold tabular-nums whitespace-nowrap")
+                .merge(type_px(22.0))
                 .merge(style().text_color(accent)),
         );
         let done = layer(
@@ -2219,7 +2505,7 @@ impl Studio {
                  inset-shadow-[0_1px_0_rgba(255,255,255,0.07)]"
             )
             .merge(
-                self.at(0.0, 0.0, PILL_W, PILL_H)
+                self.at(0.0, 0.0, g().pill_w, g().pill_h)
                     .opacity_f32(opacity)
                     .scale_factor(scale),
             ),
@@ -2228,7 +2514,7 @@ impl Studio {
 
         if self.phase == Phase::Capsule {
             let (cx, cy) = self.pill_cat_center();
-            layers.push(self.cat(cx * scale, cy, PILL_CAT * scale, 1.0, opacity, 0.0));
+            layers.push(self.cat(cx * scale, cy, g().pill_cat * scale, 1.0, opacity, 0.0));
         }
     }
 
@@ -2242,8 +2528,8 @@ impl Studio {
         }
         let e = ease_out_cubic(u);
         let fade = (1.0 - u).powf(1.4);
-        let ax = PILL_W * 0.5 + 14.0;
-        let ay = PILL_H * 0.5 + 14.0;
+        let ax = g().pill_w * 0.5 + 14.0;
+        let ay = g().pill_h * 0.5 + 14.0;
         let r0 = 1.0 + 0.10 * e;
         let r1 = 1.0 + 0.10 * e + 0.22 * (1.0 - e * 0.7);
         let stroke = 3.5;
@@ -2254,7 +2540,8 @@ impl Studio {
                 let (s, c) = th.sin_cos();
                 let reach = |r: f32| {
                     (
-                        c * ax * r.powf(0.85) + c * 40.0 * (r - 1.0),
+                        c * ax * r.powf(0.85 * g().spark_spread)
+                            + c * 40.0 * g().spark_spread * (r - 1.0),
                         s * ay * r + s * 60.0 * (r - 1.0),
                     )
                 };
@@ -2400,7 +2687,7 @@ impl Studio {
         let since = self.closer_since();
         let (w, h) = (self.size.width, self.size.height);
         if dawn > 0.002 {
-            let swell = smoothstep(1.2, OUTRO_AT, since);
+            let swell = smoothstep(1.2, g().outro_at, since);
             let falloff = |peak: f32| {
                 [0.0_f32, 0.18, 0.36, 0.54, 0.70, 0.85, 1.0]
                     .map(|s| (s, peak * dawn * (1.0 - smoothstep(0.0, 1.0, s))))
@@ -2461,12 +2748,15 @@ impl Studio {
                 tw!("rounded-full border-[2px]").merge(self.at(cx, cy, d, d).border_color(ink)),
             )
         };
-        for r in ORBIT_R {
-            layers.push(ring(0.0, ORBIT_Y, 2.0 * r));
+        for r in g().orbit_r {
+            layers.push(ring(0.0, g().orbit_y, 2.0 * r));
         }
-        for (r, start, d) in [(ORBIT_R[1], -24.0_f32, 18.0), (ORBIT_R[0], 153.0, 24.0)] {
+        for (r, start, d) in [
+            (g().orbit_r[1], -24.0_f32, 18.0),
+            (g().orbit_r[0], 153.0, 24.0),
+        ] {
             let a = (start + 4.0 * since).to_radians();
-            layers.push(ring(a.cos() * r, ORBIT_Y + a.sin() * r, d));
+            layers.push(ring(a.cos() * r, g().orbit_y + a.sin() * r, d));
         }
     }
 
@@ -2474,7 +2764,7 @@ impl Studio {
     /// top-right and bottom-right corners and stays clear of the copy. Cells come in by their
     /// Bayer rank, densest first, and then hold still, so no cell ever pops on its own.
     fn field_pixels(&self, reveal: f32) -> PixelRows {
-        let c = FIELD_CELL;
+        let c = g().field_cell;
         let (w, h) = (self.size.width, self.size.height);
         let cols = (w / c).ceil() as u32;
         let rows = (h / c).ceil() as u32;
@@ -2497,8 +2787,9 @@ impl Studio {
 
     fn push_hero<'a>(&'a self, layers: &mut Vec<Element<'a, Message>>) {
         let [mark, headline, lede, actions] = self.closer_text.map(|s| s.x);
+        let geo = g();
         let w = self.size.width;
-        // Every line rises into place out of a soft blur.
+        // Every block rises into place out of a soft blur.
         let arrive = |s: IssStyle, k: f32| {
             let s = s.opacity_f32(clamp01(k * 1.3));
             let blur = (1.0 - clamp01(k)) * 8.0;
@@ -2506,97 +2797,124 @@ impl Studio {
         };
         let line = glaze_on(DAY_INK, 0.085, DAYLIGHT);
         if mark > 0.002 {
+            let (pill_px, pill_h) = geo.mark_pill;
             let pill = box_tw(
                 text_tw(
                     "v0.3",
-                    tw!("text-[19px] font-semibold tabular-nums leading-none whitespace-nowrap")
-                        .merge(style().text_color(DAY_ACCENT_DEEP)),
+                    tw!("font-semibold tabular-nums leading-none whitespace-nowrap")
+                        .merge(style().text_px(pill_px).text_color(DAY_ACCENT_DEEP)),
                 ),
                 runtime_tw(&format!(
-                    "h-[34px] px-[16px] rounded-full items-center justify-center border-[1px] {}",
+                    "rounded-full items-center justify-center border-[1px] {}",
                     soft_shadow()
                 ))
                 .merge(
                     style()
+                        .h_px(pill_h)
+                        .px_px((pill_h * 0.47).round())
                         .bg(glaze_on(DAY_ACCENT, 0.10, DAYLIGHT))
                         .border_color(line),
                 ),
             );
             let word = text_tw(
                 "ISS",
-                tw!("text-[68px] font-bold tracking-[-0.045em] leading-none whitespace-nowrap")
-                    .merge(style().text_color(DAY_INK)),
+                tw!("font-bold tracking-[-0.045em] leading-none whitespace-nowrap")
+                    .merge(style().text_px(geo.mark_word_px).text_color(DAY_INK)),
             );
-            let lockup = row_tw([word.into(), pill], tw!("items-center gap-[18px]"));
-            let left = lockup_left() + MARK_CAT + MARK_GAP;
-            let span = MARK_TEXT_W + 60.0;
+            let lockup = row_tw(
+                [word.into(), pill],
+                tw!("items-center").merge(style().gap_px((geo.mark_word_px * 0.265).round())),
+            );
+            let left = lockup_left() + geo.mark_cat + geo.mark_gap;
+            let span = geo.mark_text_w + 60.0;
             layers.push(box_tw(
                 lockup,
                 arrive(
-                    self.at(left + span * 0.5, MARK_Y + (1.0 - mark) * 18.0, span, 110.0)
-                        .items_center()
-                        .justify_start(),
+                    self.at(
+                        left + span * 0.5,
+                        geo.mark_y + (1.0 - mark) * 18.0,
+                        span,
+                        geo.mark_cat + 20.0,
+                    )
+                    .items_center()
+                    .justify_start(),
                     mark,
                 ),
             ));
         }
+        let lines = |texts: &'static [&'static str], classes: IssStyle, gap: f32| {
+            let rows: Vec<Element<'a, Message>> = texts
+                .iter()
+                .map(|&text| text_tw(text, classes.clone()).into())
+                .collect();
+            col_tw(rows, tw!("items-center").merge(style().gap_px(gap.round())))
+        };
         if headline > 0.002 {
+            let px = geo.headline_px;
+            let n = geo.headline.len() as f32;
             layers.push(box_tw(
-                text_tw(
-                    "Tailwind for native Rust.",
-                    tw!("text-[100px] font-bold tracking-[-0.04em] leading-none whitespace-nowrap")
-                        .merge(style().text_color(DAY_INK)),
+                lines(
+                    geo.headline,
+                    tw!("font-bold tracking-[-0.04em] leading-none whitespace-nowrap")
+                        .merge(style().text_px(px).text_color(DAY_INK)),
+                    px * 0.04,
                 ),
                 arrive(
-                    self.at(0.0, HEADLINE_Y + (1.0 - headline) * 22.0, w, 130.0)
-                        .items_center()
-                        .justify_center(),
+                    self.at(
+                        0.0,
+                        geo.headline_y + (1.0 - headline) * 22.0,
+                        w,
+                        (n * px * 1.1 + 30.0).round(),
+                    )
+                    .items_center()
+                    .justify_center(),
                     headline,
                 ),
             ));
         }
         if lede > 0.002 {
-            let copy = [
-                "Style native Iced apps with the Tailwind classes you already know,",
-                "checked before your app compiles.",
-            ]
-            .map(|text| {
-                text_tw(
-                    text,
-                    tw!("text-[28px] leading-none whitespace-nowrap")
-                        .merge(style().text_color(DAY_INK_2)),
-                )
-                .into()
-            });
+            let px = geo.lede_px;
+            let n = geo.lede.len() as f32;
             layers.push(box_tw(
-                col_tw(copy, tw!("items-center gap-[15px]")),
+                lines(
+                    geo.lede,
+                    tw!("leading-none whitespace-nowrap")
+                        .merge(style().text_px(px).text_color(DAY_INK_2)),
+                    px * 0.54,
+                ),
                 arrive(
-                    self.at(0.0, LEDE_Y + (1.0 - lede) * 18.0, w, 100.0)
-                        .items_center()
-                        .justify_center(),
+                    self.at(
+                        0.0,
+                        geo.lede_y + (1.0 - lede) * 18.0,
+                        w,
+                        (n * px * 1.6 + 30.0).round(),
+                    )
+                    .items_center()
+                    .justify_center(),
                     lede,
                 ),
             ));
         }
         if actions > 0.002 {
+            let (px, h) = geo.action;
             let label = |text: &'static str| -> Element<'a, Message> {
                 text_tw(
                     text,
-                    tw!("text-[23px] font-semibold leading-none whitespace-nowrap")
-                        .merge(style().text_color(DAY_BUTTON_INK)),
+                    tw!("font-semibold leading-none whitespace-nowrap")
+                        .merge(style().text_px(px).text_color(DAY_BUTTON_INK)),
                 )
                 .into()
             };
             let primary = box_tw(
                 row_tw(
                     [label("iss.worldssmalleststudio.com"), label("\u{2192}")],
-                    tw!("items-center gap-[12px]"),
+                    tw!("items-center").merge(style().gap_px((px * 0.52).round())),
                 ),
                 runtime_tw(&format!(
-                    "h-[70px] px-[34px] rounded-full items-center justify-center {}",
+                    "rounded-full items-center justify-center {}",
                     button_shadow()
                 ))
-                .merge(style().bg(DAY_BUTTON)),
+                .merge(style().h_px(h).px_px((h * 0.49).round()).bg(DAY_BUTTON)),
             );
             // The install command is the one line of code in the frame, so it alone is mono. The
             // bundled face is named outright: the generic monospace family would resolve
@@ -2604,8 +2922,9 @@ impl Studio {
             let code = |text: &'static str, color: IssColor| -> Element<'a, Message> {
                 text_tw(
                     text,
-                    tw!("text-[23px] leading-none whitespace-nowrap").merge(
+                    tw!("leading-none whitespace-nowrap").merge(
                         style()
+                            .text_px(px)
                             .font_family_custom("Liberation Mono")
                             .text_color(color),
                     ),
@@ -2621,19 +2940,36 @@ impl Studio {
                     tw!("items-center"),
                 ),
                 runtime_tw(&format!(
-                    "h-[70px] px-[30px] rounded-full items-center justify-center border-[1px] {}",
+                    "rounded-full items-center justify-center border-[1px] {}",
                     soft_shadow()
                 ))
                 .merge(
                     style()
+                        .h_px(h)
+                        .px_px((h * 0.43).round())
                         .bg(glaze_on(IssColor::WHITE, 0.80, DAYLIGHT))
                         .border_color(line),
                 ),
             );
+            // Side by side on a wide frame; stacked on a square one, so neither pill shrinks.
+            let (pair, block_h) = if geo.stacked {
+                (
+                    col_tw(
+                        [primary, command],
+                        tw!("items-center").merge(style().gap_px((h * 0.22).round())),
+                    ),
+                    (h * 2.22 + 40.0).round(),
+                )
+            } else {
+                (
+                    row_tw([primary, command], tw!("items-center gap-[20px]")),
+                    h + 40.0,
+                )
+            };
             layers.push(box_tw(
-                row_tw([primary, command], tw!("items-center gap-[20px]")),
+                pair,
                 arrive(
-                    self.at(0.0, ACTIONS_Y + (1.0 - actions) * 16.0, w, 110.0)
+                    self.at(0.0, geo.actions_y + (1.0 - actions) * 16.0, w, block_h)
                         .items_center()
                         .justify_center(),
                     actions,
@@ -2793,121 +3129,48 @@ struct Script {
 }
 
 impl Script {
+    /// The film's hand. Times are the 16:9 script's; the square cut stretches them through
+    /// `Geo::time`, which only lengthens the pauses between gestures.
     fn launch() -> Self {
+        let geo = g();
+        let hand = geo.hand;
+        let at = |t: f32| geo.time(t);
         let knob_deg = BLUR_START * 6.0 - 90.0;
         let ring = |deg: f32| {
             let a = deg.to_radians();
-            (a.cos() * KNOB_R, LENS_Y + a.sin() * KNOB_R)
+            (a.cos() * geo.knob_r, geo.lens_y + a.sin() * geo.knob_r)
         };
         let knob = ring(knob_deg);
         let scrub_look = 29.0 * 6.0 - 90.0;
         let scrub_end = 40.0 * 6.0 - 90.0;
         let scrub_over = scrub_end + 7.0;
         let after_scrub = ring(scrub_end);
-        // The click lands on the pill's lower-right shoulder, so the arrow, which hangs down
-        // and right of its tip, never covers the "Carbon" label.
-        let toggle = (61.0, TOGGLE_Y + 15.0);
-        let pill = (64.0, 6.0);
-        let grab = (40.0, MOUTH_Y - 30.0);
+        // Clicks land on a pill's lower-right shoulder, so the arrow, which hangs down and right
+        // of its tip, never covers a label.
+        let glide = |start: f32, end: f32, from, to, bend| Segment {
+            start: at(start),
+            end: at(end),
+            motion: Move::Glide { from, to, bend },
+        };
+        let arc = |start: f32, end: f32, from_deg, to_deg| Segment {
+            start: at(start),
+            end: at(end),
+            motion: Move::Arc { from_deg, to_deg },
+        };
         let segments = vec![
-            Segment {
-                start: 0.45,
-                end: 1.55,
-                motion: Move::Glide {
-                    from: (760.0, 520.0),
-                    to: (214.0, -108.0),
-                    bend: 0.16,
-                },
-            },
-            Segment {
-                start: 1.66,
-                end: 2.52,
-                motion: Move::Glide {
-                    from: (214.0, -108.0),
-                    to: (-186.0, -226.0),
-                    bend: -0.12,
-                },
-            },
-            Segment {
-                start: 2.62,
-                end: 3.12,
-                motion: Move::Glide {
-                    from: (-186.0, -226.0),
-                    to: grab,
-                    bend: 0.10,
-                },
-            },
-            Segment {
-                start: 3.36,
-                end: 3.86,
-                motion: Move::Glide {
-                    from: grab,
-                    to: (58.0, -300.0),
-                    bend: -0.05,
-                },
-            },
-            Segment {
-                start: 4.02,
-                end: 5.18,
-                motion: Move::Glide {
-                    from: (58.0, -300.0),
-                    to: knob,
-                    bend: 0.22,
-                },
-            },
-            Segment {
-                start: 5.42,
-                end: 5.70,
-                motion: Move::Arc {
-                    from_deg: knob_deg,
-                    to_deg: scrub_look,
-                },
-            },
-            Segment {
-                start: 5.90,
-                end: 6.42,
-                motion: Move::Arc {
-                    from_deg: scrub_look,
-                    to_deg: scrub_over,
-                },
-            },
-            Segment {
-                start: 6.42,
-                end: 6.62,
-                motion: Move::Arc {
-                    from_deg: scrub_over,
-                    to_deg: scrub_end,
-                },
-            },
-            Segment {
-                start: 6.80,
-                end: 7.20,
-                motion: Move::Glide {
-                    from: after_scrub,
-                    to: toggle,
-                    bend: -0.16,
-                },
-            },
-            Segment {
-                start: 7.58,
-                end: 8.48,
-                motion: Move::Glide {
-                    from: toggle,
-                    to: pill,
-                    bend: 0.14,
-                },
-            },
-            Segment {
-                start: 10.15,
-                end: 11.05,
-                motion: Move::Glide {
-                    from: pill,
-                    to: (840.0, 610.0),
-                    bend: -0.10,
-                },
-            },
+            glide(0.45, 1.55, hand.rest, hand.hover_a, 0.16),
+            glide(1.66, 2.52, hand.hover_a, hand.hover_b, -0.12),
+            glide(2.62, 3.12, hand.hover_b, hand.grab, 0.10),
+            glide(3.36, 3.86, hand.grab, hand.lift, -0.05),
+            glide(4.02, 5.18, hand.lift, knob, 0.22),
+            arc(5.42, 5.70, knob_deg, scrub_look),
+            arc(5.90, 6.42, scrub_look, scrub_over),
+            arc(6.42, 6.62, scrub_over, scrub_end),
+            glide(6.80, 7.20, after_scrub, hand.toggle, -0.16),
+            glide(7.58, 8.48, hand.toggle, hand.pill, 0.14),
+            glide(10.15, 11.05, hand.pill, hand.exit, -0.10),
         ];
-        let presses = vec![
+        let presses = [
             (3.26, true),
             (3.90, false),
             (5.34, true),
@@ -2916,11 +3179,13 @@ impl Script {
             (7.44, false),
             (8.70, true),
             (9.90, false),
-        ];
+        ]
+        .map(|(t, down)| (at(t), down))
+        .to_vec();
         Self {
             segments,
             presses,
-            rest: (760.0, 520.0),
+            rest: hand.rest,
         }
     }
 
@@ -2941,7 +3206,7 @@ impl Script {
                 }
                 Move::Arc { from_deg, to_deg } => {
                     let a = lerp(from_deg, to_deg, u).to_radians();
-                    (a.cos() * KNOB_R, LENS_Y + a.sin() * KNOB_R)
+                    (a.cos() * g().knob_r, g().lens_y + a.sin() * g().knob_r)
                 }
             };
         }
@@ -2957,7 +3222,8 @@ impl Script {
     }
 
     fn alpha(t: f32) -> f32 {
-        smoothstep(0.42, 0.75, t) * (1.0 - smoothstep(10.75, 11.05, t))
+        let gone = g().time(10.75);
+        smoothstep(0.42, 0.75, t) * (1.0 - smoothstep(gone, gone + 0.30, t))
     }
 }
 
@@ -2994,7 +3260,7 @@ impl Film {
         Ok(Self {
             renderer,
             tree: None,
-            size: Size::new(FILM_W as f32, FILM_H as f32),
+            size: Size::new(g().film_w as f32 / g().scale, g().film_h as f32 / g().scale),
         })
     }
 
@@ -3056,7 +3322,7 @@ impl Film {
         let drawn = Instant::now();
         let rgba = self
             .renderer
-            .screenshot(Size::new(FILM_W, FILM_H), 1.0, ground);
+            .screenshot(Size::new(g().film_w, g().film_h), g().scale, ground);
         iss::end_text_frame();
         let done = Instant::now();
         let ms = |d: std::time::Duration| d.as_secs_f64() * 1000.0;
@@ -3161,17 +3427,22 @@ impl FrameStats {
 /// Times every frame of the scripted film twice: once as filmed, once with the dithered
 /// layers left out, so the report can price the dither on its own.
 fn bench_wipe(csv: Option<PathBuf>) -> Result<(), String> {
+    let geo = g();
     let mut film = Film::new()?;
     let script = Script::launch();
-    let total = (FILM_SECONDS * FILM_FPS as f32).round() as u32;
+    let total = (g().film_seconds * FILM_FPS as f32).round() as u32;
     let windows = || {
         [
-            FrameStats::new("lens dial", 4.20, 7.30),
-            FrameStats::new("dither wipe", 7.30, 8.50),
-            FrameStats::new("ship sparks", 9.68, 10.36),
-            FrameStats::new("closer", 10.80, FILM_SECONDS),
-            FrameStats::new("closing wipe", 14.22, FILM_SECONDS),
-            FrameStats::new("whole film", 0.0, FILM_SECONDS),
+            FrameStats::new("lens dial", geo.time(4.20), geo.time(7.30)),
+            FrameStats::new("dither wipe", geo.time(7.30), geo.time(8.50)),
+            FrameStats::new("ship sparks", geo.time(9.68), geo.time(10.36)),
+            FrameStats::new("closer", geo.closer_at(), geo.film_seconds),
+            FrameStats::new(
+                "closing wipe",
+                geo.closer_at() + geo.outro_at,
+                geo.film_seconds,
+            ),
+            FrameStats::new("whole film", 0.0, geo.film_seconds),
         ]
     };
     let mut passes = [windows(), windows()];
@@ -3262,7 +3533,7 @@ fn record_mp4(out: &Path) -> Result<(), String> {
             "-pix_fmt",
             "rgba",
             "-s",
-            &format!("{FILM_W}x{FILM_H}"),
+            &format!("{}x{}", g().film_w, g().film_h),
             "-r",
             &FILM_FPS.to_string(),
             "-i",
@@ -3291,9 +3562,9 @@ fn record_mp4(out: &Path) -> Result<(), String> {
         .stdin(Stdio::piped())
         .spawn()
         .map_err(|e| format!("spawn ffmpeg: {e}"))?;
-    let total = (FILM_SECONDS * FILM_FPS as f32).round() as u32;
+    let total = (g().film_seconds * FILM_FPS as f32).round() as u32;
     let started = Instant::now();
-    let mut wipe_stats = FrameStats::new("dither wipe", 7.30, 8.50);
+    let mut wipe_stats = FrameStats::new("dither wipe", g().time(7.30), g().time(8.50));
     {
         let stdin = ffmpeg.stdin.as_mut().ok_or("ffmpeg stdin unavailable")?;
         for frame in 0..total {
@@ -3353,7 +3624,7 @@ fn record_stills(times: &[f32], dir: &Path) -> Result<(), String> {
 
 fn write_png(path: &Path, rgba: &[u8]) -> Result<(), String> {
     let file = File::create(path).map_err(|e| format!("create {}: {e}", path.display()))?;
-    let mut encoder = png::Encoder::new(BufWriter::new(file), FILM_W, FILM_H);
+    let mut encoder = png::Encoder::new(BufWriter::new(file), g().film_w, g().film_h);
     encoder.set_color(png::ColorType::Rgba);
     encoder.set_depth(png::BitDepth::Eight);
     let mut writer = encoder.write_header().map_err(|e| e.to_string())?;
@@ -3378,6 +3649,9 @@ fn load_fonts() {
 fn main() -> Result<(), String> {
     load_fonts();
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.iter().any(|a| a == "--square") {
+        let _ = GEO.set(SQUARE);
+    }
     let value_of = |flag: &str| {
         args.iter()
             .position(|a| a == flag)
