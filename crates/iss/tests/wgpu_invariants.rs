@@ -10966,3 +10966,162 @@ fn item572_phase2b_svg_under_backdrop_blur_and_two_pass_no_white_flash_wgpu() {
         "first overlapping glass card over blue SVG must preserve blurred blue backdrop, got {card1:?}"
     );
 }
+
+/// Item 572 Phase 2C (PERF 3):
+/// 1. Two 550x550 60-line dial-tick `SvgScene`s at DPR 2 fit cleanly inside the DPR-scaled
+///    frame-pinned SVG cache with 100% hit rate after frame 0 (0 mid-frame evictions).
+/// 2. Tight ink-bbox cropping + analytical rect/line fast paths + AET 4x4 SSAA render accurate
+///    pixels at exact coordinates across lines, rects, and curved paths.
+#[cfg(feature = "wgpu")]
+#[test]
+fn item572_phase2c_dpr2_multi_svg_cache_no_thrashing_and_raster_accuracy() {
+    use iced::advanced::Renderer as _;
+
+    let Some(mut renderer) = new_headless_wgpu_renderer() else {
+        return;
+    };
+
+    let build_dial = |start_deg: f32, count: usize| {
+        let mut s = SvgScene::new(550.0, 550.0).line_cap(SvgLineCap::Round);
+        for i in 0..count {
+            let ang = (start_deg + (i as f32) * 6.0).to_radians();
+            let (sin_a, cos_a) = ang.sin_cos();
+            let x1 = 275.0 + cos_a * 220.0;
+            let y1 = 275.0 + sin_a * 220.0;
+            let x2 = 275.0 + cos_a * 250.0;
+            let y2 = 275.0 + sin_a * 250.0;
+            s = s.line(x1, y1, x2, y2);
+        }
+        s
+    };
+    let dial_idle = build_dial(0.0, 60);
+    let dial_active = build_dial(3.0, 60);
+
+    let draw_pair_at_dpr2 = |renderer: &mut iced_wgpu::Renderer| -> Vec<u8> {
+        let vp = Rectangle::with_size(Size::new(550.0, 550.0));
+        renderer.reset(vp);
+        let mut elem: Element<'_, (), Theme, iced_wgpu::Renderer> = stack_tw(
+            [
+                svg_tw(
+                    dial_idle.clone(),
+                    tw!("w-[550px] h-[550px] fill-none stroke-[#38BDF8] stroke-[3]"),
+                ),
+                svg_tw(
+                    dial_active.clone(),
+                    tw!("w-[550px] h-[550px] fill-none stroke-[#F59E0B] stroke-[3]"),
+                ),
+            ],
+            tw!("relative w-[550px] h-[550px] bg-[#111215]"),
+        );
+        let mut tree = Tree::new(&elem);
+        let node = elem.as_widget_mut().layout(
+            &mut tree,
+            renderer,
+            &layout::Limits::new(Size::ZERO, vp.size()),
+        );
+        iss::with_render_scale(2.0, || {
+            elem.as_widget().draw(
+                &tree,
+                renderer,
+                &Theme::Dark,
+                &renderer::Style {
+                    text_color: Color::WHITE,
+                },
+                Layout::new(&node),
+                mouse::Cursor::Unavailable,
+                &vp,
+            );
+        });
+        let shot = iced::advanced::renderer::Headless::screenshot(
+            renderer,
+            Size::new(1100, 1100),
+            2.0,
+            Color::BLACK,
+        );
+        iss::end_text_frame();
+        shot
+    };
+
+    let (hits0, misses0) = iss::_svg_wgpu_cache_stats();
+    let shot_f0 = draw_pair_at_dpr2(&mut renderer);
+    let (hits1, misses1) = iss::_svg_wgpu_cache_stats();
+    assert_eq!(
+        misses1 - misses0,
+        2,
+        "Frame 0 must rasterize each distinct 550x550 DPR-2 dial exactly once"
+    );
+    assert_eq!(hits1 - hits0, 0);
+
+    for _ in 0..4 {
+        let _ = draw_pair_at_dpr2(&mut renderer);
+    }
+    let (hits5, misses5) = iss::_svg_wgpu_cache_stats();
+    assert_eq!(
+        misses5, misses1,
+        "DPR-2 multi-SVG cache must not thrash across frames (0 new misses expected)"
+    );
+    assert_eq!(
+        hits5 - hits1,
+        8,
+        "4 subsequent frames x 2 DPR-2 dials must yield 8/8 cache hits"
+    );
+
+    // Tick at 0 degrees lies along y=275, x in [495..525] logical -> (x=1020, y=550) physical @ DPR 2.
+    let tick_px = &shot_f0[(550 * 1100 + 1020) * 4..(550 * 1100 + 1020) * 4 + 4];
+    let center_px = &shot_f0[(550 * 1100 + 550) * 4..(550 * 1100 + 550) * 4 + 4];
+    assert!(
+        tick_px[2] >= 180 && tick_px[1] >= 140,
+        "0-degree sky dial tick must land at exact DPR-2 coordinate with tight-bbox crop, got {tick_px:?}"
+    );
+    assert!(
+        center_px[0] <= 30 && center_px[1] <= 30 && center_px[2] <= 35,
+        "dial interior center must remain carbon background, got {center_px:?}"
+    );
+
+    // Verify analytical Rect fast path + AET curved path + tight ink crop on a sparse 200x200 scene.
+    let sparse = SvgScene::new(200.0, 200.0)
+        .rect(140.0, 120.0, 30.0, 40.0)
+        .circle(60.0, 60.0, 20.0);
+    let vp = Rectangle::with_size(Size::new(200.0, 200.0));
+    renderer.reset(vp);
+    let mut sparse_elem: Element<'_, (), Theme, iced_wgpu::Renderer> =
+        svg_tw(sparse, tw!("w-[200px] h-[200px] fill-[#22C55E]"));
+    let mut tree = Tree::new(&sparse_elem);
+    let node = sparse_elem.as_widget_mut().layout(
+        &mut tree,
+        &renderer,
+        &layout::Limits::new(Size::ZERO, vp.size()),
+    );
+    sparse_elem.as_widget().draw(
+        &tree,
+        &mut renderer,
+        &Theme::Dark,
+        &renderer::Style {
+            text_color: Color::WHITE,
+        },
+        Layout::new(&node),
+        mouse::Cursor::Unavailable,
+        &vp,
+    );
+    let sparse_shot = iced::advanced::renderer::Headless::screenshot(
+        &mut renderer,
+        Size::new(200, 200),
+        1.0,
+        Color::BLACK,
+    );
+    let rect_px = &sparse_shot[(140 * 200 + 155) * 4..(140 * 200 + 155) * 4 + 4];
+    let circle_px = &sparse_shot[(60 * 200 + 60) * 4..(60 * 200 + 60) * 4 + 4];
+    let bg_px = &sparse_shot[(10 * 200 + 10) * 4..(10 * 200 + 10) * 4 + 4];
+    assert!(
+        rect_px[1] >= 180 && rect_px[0] <= 70,
+        "cropped analytical rect must render green at (155, 140), got {rect_px:?}"
+    );
+    assert!(
+        circle_px[1] >= 180 && circle_px[0] <= 70,
+        "cropped AET circle must render green at (60, 60), got {circle_px:?}"
+    );
+    assert!(
+        bg_px[0] <= 10 && bg_px[1] <= 10 && bg_px[2] <= 10,
+        "uncovered corner must remain black, got {bg_px:?}"
+    );
+}

@@ -1243,6 +1243,8 @@ pub(crate) struct FrameContext {
     pub(crate) effects_scratch: RefCell<EffectsScratch>,
     #[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
     pub(crate) parsed_svg_handle_cache: RefCell<Vec<(u64, crate::svg::ParsedSvgHandleEntry)>>,
+    #[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
+    pub(crate) svg_raster_scratch: RefCell<crate::svg::SvgRasterScratch>,
 
     // 6. Pooled DisplayList plans & backend-specific frame state
     pub(crate) plan_pool: RefCell<Vec<crate::paint_plan::PaintPlan>>,
@@ -1345,6 +1347,8 @@ impl FrameContext {
             effects_scratch: RefCell::new(EffectsScratch::default()),
             #[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
             parsed_svg_handle_cache: RefCell::new(Vec::new()),
+            #[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
+            svg_raster_scratch: RefCell::new(crate::svg::SvgRasterScratch::default()),
             plan_pool: RefCell::new(Vec::new()),
             #[cfg(any(feature = "wgpu", feature = "tiny-skia"))]
             backend: BackendFrameState::new(),
@@ -1398,12 +1402,19 @@ impl FrameContext {
         pins.push(Arc::clone(buf));
     }
 
-    /// Rotates `frame_pinned_buffers -> prev_frame_pinned_buffers` at frame completion.
+    /// Rotates `frame_pinned_buffers -> prev_frame_pinned_buffers` at frame completion and
+    /// trims deferred SVG raster cache evictions.
     pub(crate) fn end_frame(&self) {
         let mut cur = self.frame_pinned_buffers.borrow_mut();
         let mut prev = self.prev_frame_pinned_buffers.borrow_mut();
         std::mem::swap(&mut *prev, &mut *cur);
         cur.clear();
+        #[cfg(feature = "wgpu")]
+        self.backend
+            .wgpu
+            .svg_wgpu_image_cache
+            .borrow_mut()
+            .end_frame();
     }
 
     /// Marks that `IssGpuPipeline::trim()` owns end-of-frame text pin rotation on this thread

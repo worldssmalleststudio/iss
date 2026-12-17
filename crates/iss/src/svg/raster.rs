@@ -15,6 +15,45 @@ use super::{color_to_rgba8, CachedSvgEntry, SvgCacheKey, MAX_SVG_CACHE_ENTRIES};
 use super::{SvgFillRule, SvgLineCap, SvgLineJoin, SvgScene, SvgShape, MAX_RASTER_DIM};
 
 
+#[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
+#[derive(Clone, Copy)]
+struct FillEdge {
+    y_min: f32,
+    y_max: f32,
+    x_at_ymin: f32,
+    dx_dy: f32,
+    dir: i32,
+}
+
+/// Reusable thread-local scratch buffers for pure-Rust SVG rasterization (owned by `FrameContext`).
+#[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
+#[derive(Default)]
+pub(crate) struct SvgRasterScratch {
+    canvas: Vec<[f32; 4]>,
+    row_cov: Vec<u8>,
+    stroke_cov: Vec<f32>,
+    xings: Vec<(f32, i32)>,
+    edges: Vec<FillEdge>,
+    active_edges: Vec<usize>,
+}
+
+#[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
+impl SvgRasterScratch {
+    const MAX_RETAINED_PIXELS: usize = 512 * 512;
+
+    fn trim_oversized(&mut self) {
+        if self.canvas.capacity() > Self::MAX_RETAINED_PIXELS {
+            self.canvas = Vec::new();
+        }
+        if self.stroke_cov.capacity() > Self::MAX_RETAINED_PIXELS {
+            self.stroke_cov = Vec::new();
+        }
+    }
+}
+
+#[cfg(feature = "tiny-skia")]
+const MAX_SVG_SKIA_CACHE_BYTES: usize = 32 * 1024 * 1024;
+
 #[cfg(feature = "tiny-skia")]
 pub(super) fn rasterize_svg_handle_skia_cached(
     parsed: &ParsedSvgXml,
@@ -98,12 +137,21 @@ pub(super) fn rasterize_svg_scene_cached(
         }
 
         let handle = rasterize_svg_scene(scene, width_px, height_px, fill, stroke, stroke_width)?;
-        if cache.len() >= MAX_SVG_CACHE_ENTRIES {
-            cache.remove(0);
+        let byte_size = (width_px as usize)
+            .saturating_mul(height_px as usize)
+            .saturating_mul(4);
+        let mut total_bytes: usize = cache.iter().map(|e| e.byte_size).sum();
+        while !cache.is_empty()
+            && (cache.len() >= MAX_SVG_CACHE_ENTRIES
+                || total_bytes.saturating_add(byte_size) > MAX_SVG_SKIA_CACHE_BYTES)
+        {
+            let evicted = cache.remove(0);
+            total_bytes = total_bytes.saturating_sub(evicted.byte_size);
         }
         cache.push(CachedSvgEntry {
             key,
             handle: handle.clone(),
+            byte_size,
         });
         Some(handle)
     })
@@ -372,71 +420,146 @@ fn blend_premul_over(dst: &mut [f32; 4], src_rgba: [f32; 4], cov: f32) {
     dst[3] = sa + dst[3] * inv;
 }
 
-/// Exact signed distance to a line segment `(a, b)` with configurable start/end caps.
-/// Negative values are inside the stroke of half-width `half_w`.
+/// Precomputed segment geometry hoisted outside inner `(py, px)` pixel loops so `hypot` and
+/// reciprocal division run ONCE per segment instead of once per pixel.
 #[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
-#[inline]
-fn segment_stroke_sdf(
-    px: f32,
-    py: f32,
+#[derive(Clone, Copy)]
+struct PrecomputedSegment {
     a: (f32, f32),
     b: (f32, f32),
-    half_w: f32,
-    start_cap: SvgLineCap,
-    end_cap: SvgLineCap,
-) -> f32 {
-    let dx = b.0 - a.0;
-    let dy = b.1 - a.1;
-    let len = dx.hypot(dy);
-    if len <= 1e-5 {
-        return match start_cap {
-            SvgLineCap::Round => (px - a.0).hypot(py - a.1) - half_w,
-            SvgLineCap::Square => (px - a.0).abs().max((py - a.1).abs()) - half_w,
-            SvgLineCap::Butt => f32::INFINITY,
-        };
-    }
-    let inv_len = 1.0 / len;
-    let ux = dx * inv_len;
-    let uy = dy * inv_len;
-    let rx = px - a.0;
-    let ry = py - a.1;
-    let along = rx * ux + ry * uy;
-    let perp = (rx * -uy + ry * ux).abs();
+    len: f32,
+    ux: f32,
+    uy: f32,
+}
 
-    if along < 0.0 {
-        match start_cap {
-            SvgLineCap::Round => along.hypot(perp) - half_w,
-            SvgLineCap::Butt => {
-                let ox = -along;
-                let oy = (perp - half_w).max(0.0);
-                ox.hypot(oy)
+#[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
+impl PrecomputedSegment {
+    #[inline]
+    fn new(a: (f32, f32), b: (f32, f32)) -> Self {
+        let dx = b.0 - a.0;
+        let dy = b.1 - a.1;
+        let len = dx.hypot(dy);
+        if len <= 1e-5 {
+            Self {
+                a,
+                b,
+                len: 0.0,
+                ux: 1.0,
+                uy: 0.0,
             }
-            SvgLineCap::Square => {
-                let ox = (-along - half_w).max(0.0);
-                let oy = (perp - half_w).max(0.0);
-                let out_d = ox.hypot(oy);
-                let in_d = (-along - half_w).max(perp - half_w).min(0.0);
-                out_d + in_d
-            }
-        }
-    } else if along > len {
-        let over = along - len;
-        match end_cap {
-            SvgLineCap::Round => over.hypot(perp) - half_w,
-            SvgLineCap::Butt => {
-                let oy = (perp - half_w).max(0.0);
-                over.hypot(oy)
-            }
-            SvgLineCap::Square => {
-                let ox = (over - half_w).max(0.0);
-                let oy = (perp - half_w).max(0.0);
-                let out_d = ox.hypot(oy);
-                let in_d = (over - half_w).max(perp - half_w).min(0.0);
-                out_d + in_d
+        } else {
+            let inv_len = 1.0 / len;
+            Self {
+                a,
+                b,
+                len,
+                ux: dx * inv_len,
+                uy: dy * inv_len,
             }
         }
-    } else {
-        perp - half_w
+    }
+
+    /// Exact signed distance to this segment with configurable start/end caps.
+    /// Negative values are inside the stroke of half-width `half_w`.
+    #[inline]
+    fn sdf(
+        self,
+        px: f32,
+        py: f32,
+        half_w: f32,
+        start_cap: SvgLineCap,
+        end_cap: SvgLineCap,
+    ) -> f32 {
+        if self.len <= 1e-5 {
+            return match start_cap {
+                SvgLineCap::Round => (px - self.a.0).hypot(py - self.a.1) - half_w,
+                SvgLineCap::Square => (px - self.a.0).abs().max((py - self.a.1).abs()) - half_w,
+                SvgLineCap::Butt => f32::INFINITY,
+            };
+        }
+        let rx = px - self.a.0;
+        let ry = py - self.a.1;
+        let along = rx * self.ux + ry * self.uy;
+        let perp = (rx * -self.uy + ry * self.ux).abs();
+
+        if along < 0.0 {
+            match start_cap {
+                SvgLineCap::Round => along.hypot(perp) - half_w,
+                SvgLineCap::Butt => {
+                    let ox = -along;
+                    let oy = (perp - half_w).max(0.0);
+                    ox.hypot(oy)
+                }
+                SvgLineCap::Square => {
+                    let ox = (-along - half_w).max(0.0);
+                    let oy = (perp - half_w).max(0.0);
+                    let out_d = ox.hypot(oy);
+                    let in_d = (-along - half_w).max(perp - half_w).min(0.0);
+                    out_d + in_d
+                }
+            }
+        } else if along > self.len {
+            let over = along - self.len;
+            match end_cap {
+                SvgLineCap::Round => over.hypot(perp) - half_w,
+                SvgLineCap::Butt => {
+                    let oy = (perp - half_w).max(0.0);
+                    over.hypot(oy)
+                }
+                SvgLineCap::Square => {
+                    let ox = (over - half_w).max(0.0);
+                    let oy = (perp - half_w).max(0.0);
+                    let out_d = ox.hypot(oy);
+                    let in_d = (over - half_w).max(perp - half_w).min(0.0);
+                    out_d + in_d
+                }
+            }
+        } else {
+            perp - half_w
+        }
+    }
+
+    /// Exact 1D-separable analytical box bounds for axis-aligned butt/square lines (zero `hypot`).
+    #[inline]
+    fn axis_aligned_box(
+        self,
+        half_w: f32,
+        start_cap: SvgLineCap,
+        end_cap: SvgLineCap,
+    ) -> Option<(f32, f32, f32, f32)> {
+        if self.len <= 1e-5
+            || matches!(start_cap, SvgLineCap::Round)
+            || matches!(end_cap, SvgLineCap::Round)
+        {
+            return None;
+        }
+        let s_ext = if matches!(start_cap, SvgLineCap::Square) {
+            half_w
+        } else {
+            0.0
+        };
+        let e_ext = if matches!(end_cap, SvgLineCap::Square) {
+            half_w
+        } else {
+            0.0
+        };
+        if (self.a.1 - self.b.1).abs() <= 1e-4 {
+            let (x0, x1) = if self.a.0 <= self.b.0 {
+                (self.a.0 - s_ext, self.b.0 + e_ext)
+            } else {
+                (self.b.0 - e_ext, self.a.0 + s_ext)
+            };
+            Some((x0, self.a.1 - half_w, x1, self.a.1 + half_w))
+        } else if (self.a.0 - self.b.0).abs() <= 1e-4 {
+            let (y0, y1) = if self.a.1 <= self.b.1 {
+                (self.a.1 - s_ext, self.b.1 + e_ext)
+            } else {
+                (self.b.1 - e_ext, self.a.1 + s_ext)
+            };
+            Some((self.a.0 - half_w, y0, self.a.0 + half_w, y1))
+        } else {
+            None
+        }
     }
 }
 
@@ -496,6 +619,8 @@ fn stamp_line_join(
     w: usize,
     h: usize,
     stroke_cov: &mut [f32],
+    dirty_x0: &mut usize,
+    dirty_x1: &mut usize,
     dirty_y0: &mut usize,
     dirty_y1: &mut usize,
 ) {
@@ -582,6 +707,8 @@ fn stamp_line_join(
     let x1 = rect.x1() as usize;
     let y0 = rect.y0() as usize;
     let y1 = rect.y1() as usize;
+    *dirty_x0 = (*dirty_x0).min(x0);
+    *dirty_x1 = (*dirty_x1).max(x1);
     *dirty_y0 = (*dirty_y0).min(y0);
     *dirty_y1 = (*dirty_y1).max(y1);
     for py in y0..y1 {
@@ -598,8 +725,200 @@ fn stamp_line_join(
     }
 }
 
+/// Computes the tight clamped pixel bounding rectangle of all geometry in `scene` (expanded by
+/// stroke half-width / miter limit + AA margin), enabling sparse scenes to rasterize and cache
+/// only their inked sub-rect instead of the full canvas.
+#[cfg(feature = "wgpu")]
+fn compute_scene_ink_rect(
+    scene: &SvgScene,
+    width_px: u32,
+    height_px: u32,
+    fill: Option<Color>,
+    stroke: Option<Color>,
+    stroke_width: f32,
+) -> Option<PixelRect> {
+    let (vx, vy, vw, vh) = scene.view_box;
+    if !vx.is_finite()
+        || !vy.is_finite()
+        || !vw.is_finite()
+        || !vh.is_finite()
+        || vw <= 1e-6
+        || vh <= 1e-6
+        || width_px == 0
+        || height_px == 0
+    {
+        return None;
+    }
+    let sx = (width_px as f32) / vw;
+    let sy = (height_px as f32) / vh;
+    let scale = sx.min(sy);
+    let tx = ((width_px as f32) - vw * scale) * 0.5 - vx * scale;
+    let ty = ((height_px as f32) - vh * scale) * 0.5 - vy * scale;
+
+    let has_fill = fill.is_some();
+    let has_stroke = stroke.is_some() && stroke_width > 0.0;
+    if !has_fill && !has_stroke {
+        return None;
+    }
+
+    let mut min_x = f32::INFINITY;
+    let mut min_y = f32::INFINITY;
+    let mut max_x = f32::NEG_INFINITY;
+    let mut max_y = f32::NEG_INFINITY;
+    let mut has_non_line_stroke = false;
+
+    let mut include_pt = |x: f32, y: f32| {
+        if x.is_finite() && y.is_finite() {
+            let px = x * scale + tx;
+            let py = y * scale + ty;
+            min_x = min_x.min(px);
+            min_y = min_y.min(py);
+            max_x = max_x.max(px);
+            max_y = max_y.max(py);
+        }
+    };
+
+    for shape in &scene.shapes {
+        match shape {
+            SvgShape::Rect { x, y, w, h, .. } => {
+                if *w > 0.0 && *h > 0.0 {
+                    include_pt(*x, *y);
+                    include_pt(*x + *w, *y + *h);
+                    has_non_line_stroke = true;
+                }
+            }
+            SvgShape::Circle { cx, cy, r } => {
+                if *r > 0.0 {
+                    include_pt(*cx - *r, *cy - *r);
+                    include_pt(*cx + *r, *cy + *r);
+                    has_non_line_stroke = true;
+                }
+            }
+            SvgShape::Ellipse { cx, cy, rx, ry } => {
+                if *rx > 0.0 && *ry > 0.0 {
+                    include_pt(*cx - *rx, *cy - *ry);
+                    include_pt(*cx + *rx, *cy + *ry);
+                    has_non_line_stroke = true;
+                }
+            }
+            SvgShape::Line { x1, y1, x2, y2 } => {
+                if has_stroke {
+                    include_pt(*x1, *y1);
+                    include_pt(*x2, *y2);
+                }
+            }
+            SvgShape::Polyline(pts) | SvgShape::Polygon(pts) => {
+                for &(x, y) in pts {
+                    include_pt(x, y);
+                }
+                if pts.len() >= 3 {
+                    has_non_line_stroke = true;
+                }
+            }
+            SvgShape::Path(_) => {
+                has_non_line_stroke = true;
+                for verb in shape_to_verbs(shape) {
+                    match verb {
+                        PathVerb::MoveTo(x, y) | PathVerb::LineTo(x, y) => include_pt(x, y),
+                        PathVerb::QuadTo(x1, y1, x2, y2) => {
+                            include_pt(x1, y1);
+                            include_pt(x2, y2);
+                        }
+                        PathVerb::CubicTo(x1, y1, x2, y2, x3, y3) => {
+                            include_pt(x1, y1);
+                            include_pt(x2, y2);
+                            include_pt(x3, y3);
+                        }
+                        PathVerb::Close => {}
+                    }
+                }
+            }
+        }
+    }
+
+    if !min_x.is_finite() || !min_y.is_finite() || !max_x.is_finite() || !max_y.is_finite() {
+        return None;
+    }
+
+    let half_w = (stroke_width * scale) * 0.5;
+    let pad = if has_stroke {
+        if has_non_line_stroke && scene.line_join == SvgLineJoin::Miter {
+            half_w * 4.0 + 2.0
+        } else {
+            half_w + 2.0
+        }
+    } else {
+        1.5
+    };
+    PixelRect::from_extents_clamped(
+        min_x - pad,
+        min_y - pad,
+        max_x + pad,
+        max_y + pad,
+        width_px,
+        height_px,
+    )
+}
+
+/// Pure-safe-Rust cropped rasterizer for [`SvgScene`]: computes the tight pixel ink AABB and
+/// rasterizes only that sub-rect `(crop_x, crop_y, crop_w, crop_h)` using reusable scratch memory.
+#[cfg(feature = "wgpu")]
+pub(super) fn rasterize_svg_scene_cropped_rgba(
+    scene: &SvgScene,
+    full_width_px: u32,
+    full_height_px: u32,
+    fill: Option<Color>,
+    stroke: Option<Color>,
+    stroke_width: f32,
+) -> Option<(PixelRect, Vec<u8>)> {
+    if full_width_px == 0 || full_height_px == 0 {
+        return None;
+    }
+    let full_w = full_width_px.min(MAX_RASTER_DIM);
+    let full_h = full_height_px.min(MAX_RASTER_DIM);
+    let ink = compute_scene_ink_rect(scene, full_w, full_h, fill, stroke, stroke_width)?;
+    let crop_w = ink.width();
+    let crop_h = ink.height();
+    let pixel_count = (crop_w as usize).checked_mul(crop_h as usize)?;
+    let rgba_len = pixel_count.checked_mul(4)?;
+
+    let (vx, vy, vw, vh) = scene.view_box;
+    let sx = (full_w as f32) / vw;
+    let sy = (full_h as f32) / vh;
+    let scale = sx.min(sy);
+    let tx = ((full_w as f32) - vw * scale) * 0.5 - vx * scale - (ink.x0() as f32);
+    let ty = ((full_h as f32) - vh * scale) * 0.5 - vy * scale - (ink.y0() as f32);
+
+    crate::frame_context::FrameContext::with(|fc| {
+        let mut scratch = fc.svg_raster_scratch.borrow_mut();
+        scratch.canvas.clear();
+        scratch.canvas.resize(pixel_count, [0.0_f32; 4]);
+        let ok = rasterize_svg_scene_into_scratch(
+            &mut scratch,
+            crop_w,
+            crop_h,
+            scale,
+            tx,
+            ty,
+            scene,
+            fill,
+            stroke,
+            stroke_width,
+        );
+        let out = if ok {
+            Some((
+                ink,
+                unpremultiply_canvas_to_rgba(&scratch.canvas[..pixel_count], rgba_len, None),
+            ))
+        } else {
+            None
+        };
+        scratch.trim_oversized();
+        out
+    })
+}
+
 /// Pure-safe-Rust 4x4 SSAA scanline + analytical stroke rasterizer for [`SvgScene`].
-/// Runs in `< 0.15ms` per icon with ZERO `usvg`, ZERO `resvg`, and ZERO `fontdb` disk scan!
 #[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
 pub(super) fn rasterize_svg_scene_pure_rgba(
     scene: &SvgScene,
@@ -614,23 +933,52 @@ pub(super) fn rasterize_svg_scene_pure_rgba(
     }
     let width_px = width_px.min(MAX_RASTER_DIM);
     let height_px = height_px.min(MAX_RASTER_DIM);
-    let w = width_px as usize;
-    let h = height_px as usize;
-    let pixel_count = w.checked_mul(h)?;
-    let rgba_len = pixel_count.checked_mul(4)?;
-    let mut canvas = vec![[0.0_f32; 4]; pixel_count];
-    if !rasterize_svg_scene_into_canvas(
-        &mut canvas,
-        width_px,
-        height_px,
-        scene,
-        fill,
-        stroke,
-        stroke_width,
-    ) {
+    let (vx, vy, vw, vh) = scene.view_box;
+    if !vx.is_finite()
+        || !vy.is_finite()
+        || !vw.is_finite()
+        || !vh.is_finite()
+        || vw <= 1e-6
+        || vh <= 1e-6
+    {
         return None;
     }
-    Some(unpremultiply_canvas_to_rgba(&canvas, rgba_len, None))
+    let pixel_count = (width_px as usize).checked_mul(height_px as usize)?;
+    let rgba_len = pixel_count.checked_mul(4)?;
+    let sx = (width_px as f32) / vw;
+    let sy = (height_px as f32) / vh;
+    let scale = sx.min(sy);
+    let tx = ((width_px as f32) - vw * scale) * 0.5 - vx * scale;
+    let ty = ((height_px as f32) - vh * scale) * 0.5 - vy * scale;
+
+    crate::frame_context::FrameContext::with(|fc| {
+        let mut scratch = fc.svg_raster_scratch.borrow_mut();
+        scratch.canvas.clear();
+        scratch.canvas.resize(pixel_count, [0.0_f32; 4]);
+        let ok = rasterize_svg_scene_into_scratch(
+            &mut scratch,
+            width_px,
+            height_px,
+            scale,
+            tx,
+            ty,
+            scene,
+            fill,
+            stroke,
+            stroke_width,
+        );
+        let out = if ok {
+            Some(unpremultiply_canvas_to_rgba(
+                &scratch.canvas[..pixel_count],
+                rgba_len,
+                None,
+            ))
+        } else {
+            None
+        };
+        scratch.trim_oversized();
+        out
+    })
 }
 
 #[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
@@ -683,50 +1031,181 @@ fn unpremultiply_canvas_to_rgba(
 }
 
 #[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
-fn rasterize_svg_scene_into_canvas(
+#[inline]
+fn fill_axis_aligned_rect_analytical(
     canvas: &mut [[f32; 4]],
+    w: usize,
+    h: usize,
+    fx0: f32,
+    fy0: f32,
+    fx1: f32,
+    fy1: f32,
+    color: [f32; 4],
+) {
+    if !fx0.is_finite()
+        || !fy0.is_finite()
+        || !fx1.is_finite()
+        || !fy1.is_finite()
+        || fx1 <= fx0
+        || fy1 <= fy0
+    {
+        return;
+    }
+    let y0 = (fy0.floor().max(0.0) as usize).min(h);
+    let y1 = (fy1.ceil().max(0.0) as usize).min(h);
+    let x0 = (fx0.floor().max(0.0) as usize).min(w);
+    let x1 = (fx1.ceil().max(0.0) as usize).min(w);
+    if x0 >= x1 || y0 >= y1 {
+        return;
+    }
+    let int_x0 = (fx0.ceil().max(0.0) as usize).clamp(x0, x1);
+    let int_x1 = (fx1.floor().max(0.0) as usize).clamp(int_x0, x1);
+    let full_opaque = color[3] >= 0.9999;
+
+    for py in y0..y1 {
+        let py_f = py as f32;
+        let cov_y = ((py_f + 1.0).min(fy1) - py_f.max(fy0)).clamp(0.0, 1.0);
+        if cov_y <= 1e-5 {
+            continue;
+        }
+        let row_off = py * w;
+        for px in x0..int_x0 {
+            let px_f = px as f32;
+            let cov_x = ((px_f + 1.0).min(fx1) - px_f.max(fx0)).clamp(0.0, 1.0);
+            let cov = cov_x * cov_y;
+            if cov > 1e-5 {
+                blend_premul_over(&mut canvas[row_off + px], color, cov);
+            }
+        }
+        if full_opaque && cov_y >= 0.9999 {
+            let premul = [color[0], color[1], color[2], 1.0];
+            canvas[row_off + int_x0..row_off + int_x1].fill(premul);
+        } else {
+            for px in int_x0..int_x1 {
+                blend_premul_over(&mut canvas[row_off + px], color, cov_y);
+            }
+        }
+        for px in int_x1..x1 {
+            let px_f = px as f32;
+            let cov_x = ((px_f + 1.0).min(fx1) - px_f.max(fx0)).clamp(0.0, 1.0);
+            let cov = cov_x * cov_y;
+            if cov > 1e-5 {
+                blend_premul_over(&mut canvas[row_off + px], color, cov);
+            }
+        }
+    }
+}
+
+#[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
+#[allow(clippy::too_many_arguments)]
+fn rasterize_svg_scene_into_scratch(
+    scratch: &mut SvgRasterScratch,
     width_px: u32,
     height_px: u32,
+    scale: f32,
+    tx: f32,
+    ty: f32,
     scene: &SvgScene,
     fill: Option<Color>,
     stroke: Option<Color>,
     stroke_width: f32,
 ) -> bool {
-    let (vx, vy, vw, vh) = scene.view_box;
-    if !vx.is_finite()
-        || !vy.is_finite()
-        || !vw.is_finite()
-        || !vh.is_finite()
-        || vw <= 1e-6
-        || vh <= 1e-6
-    {
-        return false;
-    }
-
     let w = width_px as usize;
     let h = height_px as usize;
     let Some(pixel_count) = w.checked_mul(h) else {
         return false;
     };
-    if canvas.len() < pixel_count {
+    if scratch.canvas.len() < pixel_count {
         return false;
     }
-    let sx = (width_px as f32) / vw;
-    let sy = (height_px as f32) / vh;
-    let scale = sx.min(sy);
-    let tx = ((width_px as f32) - vw * scale) * 0.5 - vx * scale;
-    let ty = ((height_px as f32) - vh * scale) * 0.5 - vy * scale;
 
     let fill_rgba = fill.map(|c| [c.r, c.g, c.b, c.a]);
     let stroke_rgba = stroke.filter(|_| stroke_width > 0.0).map(|c| [c.r, c.g, c.b, c.a]);
     let half_w = (stroke_width * scale) * 0.5;
 
-    let mut row_cov = vec![0u8; w];
-    let mut xings: Vec<(f32, i32)> = Vec::with_capacity(32);
-    let mut stroke_cov: Vec<f32> = Vec::new();
+    if scratch.row_cov.len() < w {
+        scratch.row_cov.resize(w, 0);
+    }
     const SUB: [f32; 4] = [0.125, 0.375, 0.625, 0.875];
+    let mut stroke_cov_ready = false;
 
     for shape in &scene.shapes {
+        // Fast path 1: single-segment `SvgShape::Line` (cannot self-overlap -> zero `PathVerb`,
+        // zero `subpaths`, zero `stroke_cov` buffer!).
+        if let SvgShape::Line { x1, y1, x2, y2 } = shape {
+            let Some(sc) = stroke_rgba else {
+                continue;
+            };
+            if !x1.is_finite() || !y1.is_finite() || !x2.is_finite() || !y2.is_finite() {
+                continue;
+            }
+            let a = (x1 * scale + tx, y1 * scale + ty);
+            let b = (x2 * scale + tx, y2 * scale + ty);
+            let seg = PrecomputedSegment::new(a, b);
+            if let Some((bx0, by0, bx1, by1)) =
+                seg.axis_aligned_box(half_w, scene.line_cap, scene.line_cap)
+            {
+                fill_axis_aligned_rect_analytical(&mut scratch.canvas, w, h, bx0, by0, bx1, by1, sc);
+                continue;
+            }
+            let pad = half_w + 1.5;
+            let Some(rect) = PixelRect::from_extents_clamped(
+                a.0.min(b.0) - pad,
+                a.1.min(b.1) - pad,
+                a.0.max(b.0) + pad,
+                a.1.max(b.1) + pad,
+                width_px,
+                height_px,
+            ) else {
+                continue;
+            };
+            let x0 = rect.x0() as usize;
+            let x1 = rect.x1() as usize;
+            let y0 = rect.y0() as usize;
+            let y1 = rect.y1() as usize;
+            for py in y0..y1 {
+                let cy = (py as f32) + 0.5;
+                let row_off = py * w;
+                for px in x0..x1 {
+                    let cx = (px as f32) + 0.5;
+                    let sdf = seg.sdf(cx, cy, half_w, scene.line_cap, scene.line_cap);
+                    let cov = (0.5 - sdf).clamp(0.0, 1.0);
+                    if cov > 1e-4 {
+                        blend_premul_over(&mut scratch.canvas[row_off + px], sc, cov);
+                    }
+                }
+            }
+            continue;
+        }
+
+        // Fast path 2: unrounded `SvgShape::Rect` analytical fill (zero `PathVerb` / 4x4 SSAA).
+        let mut rect_fill_done = false;
+        if let SvgShape::Rect {
+            x,
+            y,
+            w: rw,
+            h: rh,
+            rx,
+            ry,
+        } = shape
+            && rx.abs() <= 1e-4
+            && ry.abs() <= 1e-4
+            && *rw > 0.0
+            && *rh > 0.0
+        {
+            if let Some(fc) = fill_rgba {
+                let fx0 = *x * scale + tx;
+                let fy0 = *y * scale + ty;
+                let fx1 = (*x + *rw) * scale + tx;
+                let fy1 = (*y + *rh) * scale + ty;
+                fill_axis_aligned_rect_analytical(&mut scratch.canvas, w, h, fx0, fy0, fx1, fy1, fc);
+            }
+            rect_fill_done = true;
+            if stroke_rgba.is_none() {
+                continue;
+            }
+        }
+
         let verbs = shape_to_verbs(shape);
         if verbs.is_empty() {
             continue;
@@ -736,126 +1215,178 @@ fn rasterize_svg_scene_into_canvas(
             continue;
         }
 
-        // 1. Fill pass (4x4 SSAA scanline with NonZero / EvenOdd rule).
+        // 1. Fill pass (y-sorted Active Edge Table + interior-span fast fill, 4x4 SSAA on edges).
         if let Some(fc) = fill_rgba
-            && !matches!(shape, SvgShape::Line { .. }) {
-                let mut edges: Vec<(f32, f32, f32, f32, i32)> = Vec::new();
-                let mut y_min_f = f32::INFINITY;
-                let mut y_max_f = f32::NEG_INFINITY;
-                for (pts, closed) in &subpaths {
-                    if pts.len() < 2 {
+            && !rect_fill_done
+        {
+            scratch.edges.clear();
+            let mut y_min_f = f32::INFINITY;
+            let mut y_max_f = f32::NEG_INFINITY;
+            for (pts, closed) in &subpaths {
+                if pts.len() < 2 {
+                    continue;
+                }
+                let push_edge = |a: (f32, f32),
+                                 b: (f32, f32),
+                                 edges: &mut Vec<FillEdge>,
+                                 ymin: &mut f32,
+                                 ymax: &mut f32| {
+                    if !a.0.is_finite()
+                        || !a.1.is_finite()
+                        || !b.0.is_finite()
+                        || !b.1.is_finite()
+                    {
+                        return;
+                    }
+                    let dy = b.1 - a.1;
+                    if dy.abs() <= 1e-6 {
+                        return;
+                    }
+                    let dx_dy = (b.0 - a.0) / dy;
+                    if !dx_dy.is_finite() {
+                        return;
+                    }
+                    let (e_ymin, e_ymax, x_at_ymin, dir) = if dy > 0.0 {
+                        (a.1, b.1, a.0, 1)
+                    } else {
+                        (b.1, a.1, b.0, -1)
+                    };
+                    *ymin = ymin.min(e_ymin);
+                    *ymax = ymax.max(e_ymax);
+                    edges.push(FillEdge {
+                        y_min: e_ymin,
+                        y_max: e_ymax,
+                        x_at_ymin,
+                        dx_dy,
+                        dir,
+                    });
+                };
+                for pair in pts.windows(2) {
+                    push_edge(pair[0], pair[1], &mut scratch.edges, &mut y_min_f, &mut y_max_f);
+                }
+                if !closed && pts.len() >= 3 {
+                    push_edge(
+                        *pts.last().unwrap(),
+                        pts[0],
+                        &mut scratch.edges,
+                        &mut y_min_f,
+                        &mut y_max_f,
+                    );
+                }
+            }
+            let y_rect = if !scratch.edges.is_empty() && y_min_f.is_finite() && y_max_f.is_finite() {
+                PixelRect::from_extents_clamped(
+                    0.0,
+                    y_min_f,
+                    width_px as f32,
+                    y_max_f,
+                    width_px,
+                    height_px,
+                )
+            } else {
+                None
+            };
+            if let Some(y_rect) = y_rect {
+                scratch
+                    .edges
+                    .sort_unstable_by(|a, b| a.y_min.total_cmp(&b.y_min));
+                scratch.active_edges.clear();
+                let mut next_edge = 0usize;
+                let total_edges = scratch.edges.len();
+
+                for py in y_rect.y_range() {
+                    let row_top = py as f32;
+                    let row_bot = (py + 1) as f32;
+                    scratch
+                        .active_edges
+                        .retain(|&idx| scratch.edges[idx].y_max > row_top);
+                    while next_edge < total_edges && scratch.edges[next_edge].y_min < row_bot {
+                        if scratch.edges[next_edge].y_max > row_top {
+                            scratch.active_edges.push(next_edge);
+                        }
+                        next_edge += 1;
+                    }
+                    if scratch.active_edges.len() < 2 {
                         continue;
                     }
-                    let push_edge = |a: (f32, f32),
-                                     b: (f32, f32),
-                                     edges: &mut Vec<(f32, f32, f32, f32, i32)>,
-                                     ymin: &mut f32,
-                                     ymax: &mut f32| {
-                        if !a.0.is_finite()
-                            || !a.1.is_finite()
-                            || !b.0.is_finite()
-                            || !b.1.is_finite()
-                        {
-                            return;
-                        }
-                        let dy = b.1 - a.1;
-                        if dy.abs() <= 1e-6 {
-                            return;
-                        }
-                        *ymin = ymin.min(a.1.min(b.1));
-                        *ymax = ymax.max(a.1.max(b.1));
-                        let dir = if dy > 0.0 { 1 } else { -1 };
-                        edges.push((a.0, a.1, b.0, b.1, dir));
-                    };
-                    for pair in pts.windows(2) {
-                        push_edge(pair[0], pair[1], &mut edges, &mut y_min_f, &mut y_max_f);
-                    }
-                    if !closed && pts.len() >= 3 {
-                        push_edge(
-                            *pts.last().unwrap(),
-                            pts[0],
-                            &mut edges,
-                            &mut y_min_f,
-                            &mut y_max_f,
-                        );
-                    }
-                }
-                let y_rect = if !edges.is_empty() && y_min_f.is_finite() && y_max_f.is_finite() {
-                    PixelRect::from_extents_clamped(
-                        0.0,
-                        y_min_f,
-                        width_px as f32,
-                        y_max_f,
-                        width_px,
-                        height_px,
-                    )
-                } else {
-                    None
-                };
-                if let Some(y_rect) = y_rect {
-                    for py in y_rect.y_range() {
-                        row_cov.fill(0);
-                        for &sy_off in &SUB {
-                            let scan_y = (py as f32) + sy_off;
-                            xings.clear();
-                            for &(ax, ay, bx, by, dir) in &edges {
-                                if (ay <= scan_y && by > scan_y) || (by <= scan_y && ay > scan_y) {
-                                    let t = (scan_y - ay) / (by - ay);
-                                    let x = ax + t * (bx - ax);
-                                    if x.is_finite() {
-                                        xings.push((x, dir));
-                                    }
+                    let mut row_x0 = w;
+                    let mut row_x1 = 0usize;
+                    for &sy_off in &SUB {
+                        let scan_y = row_top + sy_off;
+                        scratch.xings.clear();
+                        for &idx in &scratch.active_edges {
+                            let e = scratch.edges[idx];
+                            if e.y_min <= scan_y && e.y_max > scan_y {
+                                let x = e.x_at_ymin + (scan_y - e.y_min) * e.dx_dy;
+                                if x.is_finite() {
+                                    scratch.xings.push((x, e.dir));
                                 }
                             }
-                            if xings.len() < 2 {
+                        }
+                        if scratch.xings.len() < 2 {
+                            continue;
+                        }
+                        scratch.xings.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+                        let mut winding = 0i32;
+                        for i in 0..(scratch.xings.len() - 1) {
+                            winding += scratch.xings[i].1;
+                            let inside = match scene.fill_rule {
+                                SvgFillRule::NonZero => winding != 0,
+                                SvgFillRule::EvenOdd => (winding & 1) != 0,
+                            };
+                            if !inside {
                                 continue;
                             }
-                            xings.sort_by(|a, b| {
-                                a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal)
-                            });
-                            let mut winding = 0i32;
-                            for i in 0..(xings.len() - 1) {
-                                winding += xings[i].1;
-                                let inside = match scene.fill_rule {
-                                    SvgFillRule::NonZero => winding != 0,
-                                    SvgFillRule::EvenOdd => (winding & 1) != 0,
-                                };
-                                if !inside {
-                                    continue;
-                                }
-                                let xa = xings[i].0;
-                                let xb = xings[i + 1].0;
-                                if !xa.is_finite() || !xb.is_finite() || xb <= xa {
-                                    continue;
-                                }
-                                let Some(x_rect) = PixelRect::from_extents_clamped(
-                                    xa, 0.0, xb, 1.0, width_px, 1,
-                                ) else {
-                                    continue;
-                                };
-                                let px0 = x_rect.x0() as usize;
-                                let px1 = x_rect.x1() as usize;
-                                if px0 >= px1 {
-                                    continue;
-                                }
-                                for (px, slot) in row_cov[px0..px1].iter_mut().enumerate() {
-                                    let base_x = (px0 + px) as f32;
-                                    let mut c = 0u8;
-                                    for &sx_off in &SUB {
-                                        let sample_x = base_x + sx_off;
-                                        if sample_x >= xa && sample_x < xb {
-                                            c += 1;
-                                        }
+                            let xa = scratch.xings[i].0;
+                            let xb = scratch.xings[i + 1].0;
+                            if !xa.is_finite() || !xb.is_finite() || xb <= xa {
+                                continue;
+                            }
+                            let px0 = (xa.floor().max(0.0) as usize).min(w);
+                            let px1 = (xb.ceil().max(0.0) as usize).min(w);
+                            if px0 >= px1 {
+                                continue;
+                            }
+                            row_x0 = row_x0.min(px0);
+                            row_x1 = row_x1.max(px1);
+                            let int_x0 = (xa.ceil().max(0.0) as usize).clamp(px0, px1);
+                            let int_x1 = (xb.floor().max(0.0) as usize).clamp(int_x0, px1);
+
+                            for (offset, slot) in scratch.row_cov[px0..int_x0].iter_mut().enumerate() {
+                                let base_x = (px0 + offset) as f32;
+                                let mut c = 0u8;
+                                for &sx_off in &SUB {
+                                    let sample_x = base_x + sx_off;
+                                    if sample_x >= xa && sample_x < xb {
+                                        c += 1;
                                     }
-                                    *slot = slot.saturating_add(c);
                                 }
+                                *slot = slot.saturating_add(c);
+                            }
+                            for slot in &mut scratch.row_cov[int_x0..int_x1] {
+                                *slot = slot.saturating_add(4);
+                            }
+                            for (offset, slot) in scratch.row_cov[int_x1..px1].iter_mut().enumerate() {
+                                let base_x = (int_x1 + offset) as f32;
+                                let mut c = 0u8;
+                                for &sx_off in &SUB {
+                                    let sample_x = base_x + sx_off;
+                                    if sample_x >= xa && sample_x < xb {
+                                        c += 1;
+                                    }
+                                }
+                                *slot = slot.saturating_add(c);
                             }
                         }
+                    }
+                    if row_x0 < row_x1 {
                         let row_off = py * w;
-                        for (px, &cnt) in row_cov.iter().enumerate() {
+                        for px in row_x0..row_x1 {
+                            let cnt = scratch.row_cov[px];
                             if cnt > 0 {
+                                scratch.row_cov[px] = 0;
                                 blend_premul_over(
-                                    &mut canvas[row_off + px],
+                                    &mut scratch.canvas[row_off + px],
                                     fc,
                                     f32::from(cnt) * (1.0 / 16.0),
                                 );
@@ -864,15 +1395,20 @@ fn rasterize_svg_scene_into_canvas(
                     }
                 }
             }
+        }
 
-        // 2. Stroke pass (exact analytical capsule / cap SDF, unioned per shape with max coverage).
+        // 2. Stroke pass (exact analytical capsule / cap SDF, unioned per shape with max coverage,
+        //    composited & cleared strictly within the shape's dirty pixel rect!).
         if let Some(sc) = stroke_rgba {
-            if stroke_cov.len() != pixel_count {
-                stroke_cov.resize(pixel_count, 0.0);
-            } else {
-                stroke_cov.fill(0.0);
+            if !stroke_cov_ready {
+                if scratch.stroke_cov.len() < pixel_count {
+                    scratch.stroke_cov.resize(pixel_count, 0.0);
+                }
+                stroke_cov_ready = true;
             }
             let pad = half_w + 1.5;
+            let mut dirty_x0 = w;
+            let mut dirty_x1 = 0usize;
             let mut dirty_y0 = h;
             let mut dirty_y1 = 0usize;
             for (pts, closed) in &subpaths {
@@ -898,6 +1434,7 @@ fn rasterize_svg_scene_into_canvas(
                     } else {
                         interior_cap
                     };
+                    let seg = PrecomputedSegment::new(a, b);
                     let Some(rect) = PixelRect::from_extents_clamped(
                         a.0.min(b.0) - pad,
                         a.1.min(b.1) - pad,
@@ -912,6 +1449,8 @@ fn rasterize_svg_scene_into_canvas(
                     let x1 = rect.x1() as usize;
                     let y0 = rect.y0() as usize;
                     let y1 = rect.y1() as usize;
+                    dirty_x0 = dirty_x0.min(x0);
+                    dirty_x1 = dirty_x1.max(x1);
                     dirty_y0 = dirty_y0.min(y0);
                     dirty_y1 = dirty_y1.max(y1);
                     for py in y0..y1 {
@@ -919,10 +1458,10 @@ fn rasterize_svg_scene_into_canvas(
                         let row_off = py * w;
                         for px in x0..x1 {
                             let cx = (px as f32) + 0.5;
-                            let sdf = segment_stroke_sdf(cx, cy, a, b, half_w, start_cap, end_cap);
+                            let sdf = seg.sdf(cx, cy, half_w, start_cap, end_cap);
                             let cov = (0.5 - sdf).clamp(0.0, 1.0);
-                            if cov > stroke_cov[row_off + px] {
-                                stroke_cov[row_off + px] = cov;
+                            if cov > scratch.stroke_cov[row_off + px] {
+                                scratch.stroke_cov[row_off + px] = cov;
                             }
                         }
                     }
@@ -937,7 +1476,9 @@ fn rasterize_svg_scene_into_canvas(
                             scene.line_join,
                             w,
                             h,
-                            &mut stroke_cov,
+                            &mut scratch.stroke_cov,
+                            &mut dirty_x0,
+                            &mut dirty_x1,
                             &mut dirty_y0,
                             &mut dirty_y1,
                         );
@@ -951,20 +1492,25 @@ fn rasterize_svg_scene_into_canvas(
                             scene.line_join,
                             w,
                             h,
-                            &mut stroke_cov,
+                            &mut scratch.stroke_cov,
+                            &mut dirty_x0,
+                            &mut dirty_x1,
                             &mut dirty_y0,
                             &mut dirty_y1,
                         );
                     }
                 }
             }
-            if dirty_y0 < dirty_y1 {
+            if dirty_y0 < dirty_y1 && dirty_x0 < dirty_x1 {
                 for py in dirty_y0..dirty_y1 {
                     let row_off = py * w;
-                    for px in 0..w {
-                        let cov = stroke_cov[row_off + px];
-                        if cov > 1e-4 {
-                            blend_premul_over(&mut canvas[row_off + px], sc, cov);
+                    for px in dirty_x0..dirty_x1 {
+                        let cov = scratch.stroke_cov[row_off + px];
+                        if cov > 0.0 {
+                            scratch.stroke_cov[row_off + px] = 0.0;
+                            if cov > 1e-4 {
+                                blend_premul_over(&mut scratch.canvas[row_off + px], sc, cov);
+                            }
                         }
                     }
                 }
@@ -1405,19 +1951,43 @@ pub(crate) fn rasterize_parsed_svg_xml_rgba(
     let height_px = height_px.min(MAX_RASTER_DIM);
     let pixel_count = (width_px as usize).checked_mul(height_px as usize)?;
     let rgba_len = pixel_count.checked_mul(4)?;
-    let mut canvas = vec![[0.0_f32; 4]; pixel_count];
-    for layer in &parsed.layers {
-        let _ = rasterize_svg_scene_into_canvas(
-            &mut canvas,
-            width_px,
-            height_px,
-            &layer.scene,
-            layer.fill,
-            layer.stroke,
-            layer.stroke_width,
-        );
-    }
-    Some(unpremultiply_canvas_to_rgba(&canvas, rgba_len, tint))
+    crate::frame_context::FrameContext::with(|fc| {
+        let mut scratch = fc.svg_raster_scratch.borrow_mut();
+        scratch.canvas.clear();
+        scratch.canvas.resize(pixel_count, [0.0_f32; 4]);
+        for layer in &parsed.layers {
+            let (vx, vy, vw, vh) = layer.scene.view_box;
+            if !vx.is_finite()
+                || !vy.is_finite()
+                || !vw.is_finite()
+                || !vh.is_finite()
+                || vw <= 1e-6
+                || vh <= 1e-6
+            {
+                continue;
+            }
+            let sx = (width_px as f32) / vw;
+            let sy = (height_px as f32) / vh;
+            let scale = sx.min(sy);
+            let tx = ((width_px as f32) - vw * scale) * 0.5 - vx * scale;
+            let ty = ((height_px as f32) - vh * scale) * 0.5 - vy * scale;
+            let _ = rasterize_svg_scene_into_scratch(
+                &mut scratch,
+                width_px,
+                height_px,
+                scale,
+                tx,
+                ty,
+                &layer.scene,
+                layer.fill,
+                layer.stroke,
+                layer.stroke_width,
+            );
+        }
+        let rgba = unpremultiply_canvas_to_rgba(&scratch.canvas[..pixel_count], rgba_len, tint);
+        scratch.trim_oversized();
+        Some(rgba)
+    })
 }
 
 /// Pure-safe-Rust SVG XML rasterizer for inline `data:image/svg+xml,...` and local `.svg`

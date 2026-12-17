@@ -29,9 +29,9 @@ use crate::{to_iced_color, wrap_in_styled_container, IntoIss};
 #[cfg(feature = "tiny-skia")]
 use raster::{rasterize_svg_handle_skia_cached, rasterize_svg_scene_cached};
 #[cfg(feature = "wgpu")]
-use raster::{rasterize_parsed_svg_xml_rgba, rasterize_svg_scene_pure_rgba};
+use raster::{rasterize_parsed_svg_xml_rgba, rasterize_svg_scene_cropped_rgba};
 #[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
-pub(crate) use raster::rasterize_svg_xml_rgba;
+pub(crate) use raster::{rasterize_svg_xml_rgba, SvgRasterScratch};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SvgLineCap {
@@ -324,7 +324,17 @@ const MAX_SVG_WGPU_IMAGE_CACHE_ENTRIES: usize = 512;
 pub(super) const MAX_RASTER_DIM: u32 = 4096;
 
 #[cfg(feature = "wgpu")]
-const MAX_SVG_WGPU_IMAGE_CACHE_BYTES: usize = 8 * 1024 * 1024;
+const MIN_SVG_WGPU_IMAGE_CACHE_BYTES: usize = 16 * 1024 * 1024;
+#[cfg(feature = "wgpu")]
+const MAX_SVG_WGPU_IMAGE_CACHE_BYTES: usize = 64 * 1024 * 1024;
+
+#[cfg(feature = "wgpu")]
+#[inline]
+fn svg_wgpu_cache_budget_bytes(dpr: f32) -> usize {
+    let d = f64::from(dpr.clamp(1.0, 3.0));
+    let scaled = ((MIN_SVG_WGPU_IMAGE_CACHE_BYTES as f64) * d * d).round() as usize;
+    scaled.clamp(MIN_SVG_WGPU_IMAGE_CACHE_BYTES, MAX_SVG_WGPU_IMAGE_CACHE_BYTES)
+}
 
 #[cfg(feature = "wgpu")]
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -412,6 +422,8 @@ fn next_svg_raster_cache_key() -> u64 {
 struct CachedSvgRgba {
     cache_key: u64,
     rgba: Arc<[u8]>,
+    crop_x: u32,
+    crop_y: u32,
     w_px: u32,
     h_px: u32,
 }
@@ -421,15 +433,20 @@ struct CachedSvgWgpuImageEntry {
     key: SvgWgpuImageCacheKey,
     cache_key: u64,
     rgba: Arc<[u8]>,
+    crop_x: u32,
+    crop_y: u32,
     w_px: u32,
     h_px: u32,
     byte_size: usize,
+    last_used_frame: u64,
 }
 
 #[cfg(feature = "wgpu")]
 pub(crate) struct SvgWgpuImageCache {
     entries: Vec<CachedSvgWgpuImageEntry>,
     total_bytes: usize,
+    frame_index: u64,
+    last_budget_bytes: usize,
 }
 
 #[cfg(feature = "wgpu")]
@@ -438,6 +455,26 @@ impl SvgWgpuImageCache {
         Self {
             entries: Vec::new(),
             total_bytes: 0,
+            frame_index: 0,
+            last_budget_bytes: MIN_SVG_WGPU_IMAGE_CACHE_BYTES,
+        }
+    }
+
+    pub(crate) fn end_frame(&mut self) {
+        self.frame_index = self.frame_index.wrapping_add(1);
+        let prev_frame = self.frame_index.saturating_sub(1);
+        while self.entries.len() > MAX_SVG_WGPU_IMAGE_CACHE_ENTRIES
+            || self.total_bytes > self.last_budget_bytes
+        {
+            let Some(pos) = self
+                .entries
+                .iter()
+                .position(|e| e.last_used_frame < prev_frame)
+            else {
+                break;
+            };
+            let evicted = self.entries.remove(pos);
+            self.total_bytes = self.total_bytes.saturating_sub(evicted.byte_size);
         }
     }
 }
@@ -470,11 +507,13 @@ pub fn _svg_wgpu_cache_stats() -> (u64, u64) {
 }
 
 #[cfg(feature = "wgpu")]
+#[allow(clippy::too_many_arguments)]
 fn rasterize_svg_wgpu_cached(
     scene: &SvgScene,
     scene_hash: u64,
     w_px: u32,
     h_px: u32,
+    dpr: f32,
     fill: Option<Color>,
     stroke: Option<Color>,
     stroke_width: f32,
@@ -507,8 +546,10 @@ fn rasterize_svg_wgpu_cached(
         scene_hash,
     };
 
-    get_or_insert_svg_wgpu_rgba(key, w_px, h_px, || {
-        rasterize_svg_scene_pure_rgba(scene, w_px, h_px, fill, stroke, eff_sw)
+    get_or_insert_svg_wgpu_rgba(key, dpr, || {
+        let (ink, rgba) =
+            rasterize_svg_scene_cropped_rgba(scene, w_px, h_px, fill, stroke, eff_sw)?;
+        Some((ink.x0(), ink.y0(), ink.width(), ink.height(), rgba))
     })
 }
 
@@ -518,6 +559,7 @@ fn rasterize_svg_handle_wgpu_cached(
     handle_id: u64,
     w_px: u32,
     h_px: u32,
+    dpr: f32,
     tint: Option<Color>,
 ) -> Option<CachedSvgRgba> {
     if w_px == 0 || h_px == 0 {
@@ -533,25 +575,29 @@ fn rasterize_svg_handle_wgpu_cached(
         stroke_width_bits: u32::MAX,
         scene_hash: handle_id ^ 0x5A17_A9B3_12C4_8D3E,
     };
-    get_or_insert_svg_wgpu_rgba(key, w_px, h_px, || {
-        rasterize_parsed_svg_xml_rgba(parsed, w_px, h_px, tint)
+    get_or_insert_svg_wgpu_rgba(key, dpr, || {
+        let rgba = rasterize_parsed_svg_xml_rgba(parsed, w_px, h_px, tint)?;
+        Some((0, 0, w_px, h_px, rgba))
     })
 }
 
 #[cfg(feature = "wgpu")]
 fn get_or_insert_svg_wgpu_rgba(
     key: SvgWgpuImageCacheKey,
-    w_px: u32,
-    h_px: u32,
-    raster_fn: impl FnOnce() -> Option<Vec<u8>>,
+    dpr: f32,
+    raster_fn: impl FnOnce() -> Option<(u32, u32, u32, u32, Vec<u8>)>,
 ) -> Option<CachedSvgRgba> {
+    let budget = svg_wgpu_cache_budget_bytes(dpr);
     crate::frame_context::FrameContext::with(|ctx| {
         let mut cache = ctx.backend.wgpu.svg_wgpu_image_cache.borrow_mut();
+        cache.last_budget_bytes = budget;
+        let cur_frame = cache.frame_index;
         if let Some(pos) = cache.entries.iter().position(|e| e.key == key) {
             let last = cache.entries.len() - 1;
             if pos != last {
                 cache.entries[pos..].rotate_left(1);
             }
+            cache.entries[last].last_used_frame = cur_frame;
             ctx.backend
                 .wgpu
                 .svg_wgpu_cache_hits
@@ -560,6 +606,8 @@ fn get_or_insert_svg_wgpu_rgba(
             return Some(CachedSvgRgba {
                 cache_key: e.cache_key,
                 rgba: Arc::clone(&e.rgba),
+                crop_x: e.crop_x,
+                crop_y: e.crop_y,
                 w_px: e.w_px,
                 h_px: e.h_px,
             });
@@ -570,19 +618,30 @@ fn get_or_insert_svg_wgpu_rgba(
             .wgpu
             .svg_wgpu_cache_misses
             .set(ctx.backend.wgpu.svg_wgpu_cache_misses.get() + 1);
-        let rgba: Arc<[u8]> = Arc::from(raster_fn()?);
-        let byte_size = (w_px as usize)
-            .saturating_mul(h_px as usize)
+        let (crop_x, crop_y, out_w, out_h, raw_rgba) = raster_fn()?;
+        let rgba: Arc<[u8]> = Arc::from(raw_rgba);
+        let byte_size = (out_w as usize)
+            .saturating_mul(out_h as usize)
             .saturating_mul(4);
-        let cache_key = if byte_size <= MAX_SVG_WGPU_IMAGE_CACHE_BYTES {
+        let cache_key = if byte_size <= budget {
             let k = next_svg_raster_cache_key();
             let mut cache = ctx.backend.wgpu.svg_wgpu_image_cache.borrow_mut();
+            let cur_frame = cache.frame_index;
+            cache.last_budget_bytes = budget;
+            // Current-frame eviction protection: never evict entries touched in `cur_frame`,
+            // preventing intra-frame ping-pong thrashing when multiple SVGs share a frame.
             while !cache.entries.is_empty()
                 && (cache.entries.len() >= MAX_SVG_WGPU_IMAGE_CACHE_ENTRIES
-                    || cache.total_bytes.saturating_add(byte_size)
-                        > MAX_SVG_WGPU_IMAGE_CACHE_BYTES)
+                    || cache.total_bytes.saturating_add(byte_size) > budget)
             {
-                let evicted = cache.entries.remove(0);
+                let Some(pos) = cache
+                    .entries
+                    .iter()
+                    .position(|e| e.last_used_frame != cur_frame)
+                else {
+                    break;
+                };
+                let evicted = cache.entries.remove(pos);
                 cache.total_bytes = cache.total_bytes.saturating_sub(evicted.byte_size);
             }
             cache.total_bytes = cache.total_bytes.saturating_add(byte_size);
@@ -590,9 +649,12 @@ fn get_or_insert_svg_wgpu_rgba(
                 key,
                 cache_key: k,
                 rgba: Arc::clone(&rgba),
-                w_px,
-                h_px,
+                crop_x,
+                crop_y,
+                w_px: out_w,
+                h_px: out_h,
                 byte_size,
+                last_used_frame: cur_frame,
             });
             k
         } else {
@@ -601,8 +663,10 @@ fn get_or_insert_svg_wgpu_rgba(
         Some(CachedSvgRgba {
             cache_key,
             rgba,
-            w_px,
-            h_px,
+            crop_x,
+            crop_y,
+            w_px: out_w,
+            h_px: out_h,
         })
     })
 }
@@ -736,6 +800,7 @@ pub(super) struct SvgCacheKey {
 pub(crate) struct CachedSvgEntry {
     pub(super) key: SvgCacheKey,
     pub(super) handle: widget_image::Handle,
+    pub(super) byte_size: usize,
 }
 
 #[cfg(any(feature = "tiny-skia", feature = "wgpu"))]
@@ -1099,13 +1164,16 @@ where
                 self.scene_hash,
                 w_px,
                 h_px,
+                dpr,
                 fill,
                 stroke,
                 stroke_width,
             ) {
+                let base_x = (bounds.x * dpr).round();
+                let base_y = (bounds.y * dpr).round();
                 let draw_bounds = Rectangle {
-                    x: (bounds.x * dpr).round() / dpr,
-                    y: (bounds.y * dpr).round() / dpr,
+                    x: (base_x + raster.crop_x as f32) / dpr,
+                    y: (base_y + raster.crop_y as f32) / dpr,
                     width: (raster.w_px as f32) / dpr,
                     height: (raster.h_px as f32) / dpr,
                 };
@@ -1514,6 +1582,7 @@ where
                     self.handle.id(),
                     w_px,
                     h_px,
+                    dpr,
                     color,
                 ) {
                     crate::frame_context::FrameContext::with(|ctx| {
