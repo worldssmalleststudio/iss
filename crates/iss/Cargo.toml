@@ -2,6 +2,7 @@
 name = "iss"
 version.workspace = true
 edition.workspace = true
+rust-version = "1.88"
 authors.workspace = true
 license.workspace = true
 repository.workspace = true
@@ -23,7 +24,7 @@ exclude = [
 ]
 
 [features]
-default = ["wgpu", "tiny-skia"]
+default = ["wgpu", "tiny-skia", "x11", "wayland"]
 wgpu = ["iced/wgpu", "dep:iced_wgpu"]
 tiny-skia = ["iced/tiny-skia", "dep:iced_tiny_skia", "dep:tiny-skia"]
 x11 = ["iced/x11"]
@@ -46,9 +47,6 @@ image-webp = "0.2"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 iced = { version = "0.14", default-features = false, features = ["thread-pool"] }
-
-[target.'cfg(all(unix, not(target_os = "macos"), not(target_arch = "wasm32")))'.dev-dependencies]
-iced = { version = "0.14", default-features = false, features = ["x11", "wayland"] }
 
 [[example]]
 name = "card_glass"

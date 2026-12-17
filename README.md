@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="https://raw.githubusercontent.com/worldssmalleststudio/iss/main/assets/logo/iss-offset-planes.svg" width="96" height="96" alt="ISS Logo" />
+  <img src="https://raw.githubusercontent.com/worldssmalleststudio/iss/main/docs/brand/iss-cat-mark.svg" width="96" height="96" alt="ISS Logo" />
 </p>
 
 # ISS (Iced Style Sheet)
@@ -153,20 +153,31 @@ Because the `tw!()` macro and typed builders share one `StyleOp` schema, you can
 
 ### Feature flags (`iss`) and dual-backend parity
 
-By default, `iss` enables `default = ["wgpu", "tiny-skia"]`. All **184 / 184** Tailwind CSS v4 utility classes execute at desktop runtime across both backends (**133 full / 51 partial / 0 `tiny-skia`-only / 0 no-op**):
+By default, `iss` enables `default = ["wgpu", "tiny-skia", "x11", "wayland"]` (matching `iced 0.14`; `x11` and `wayland` are Linux/Unix-gated no-ops on macOS, Windows, and WebAssembly). All **184 / 184** Tailwind CSS v4 utility classes execute at desktop runtime across both backends (**133 full / 51 partial / 0 `tiny-skia`-only / 0 no-op**):
+
+| Feature | Default | Description |
+| :--- | :---: | :--- |
+| `default` | yes | Enables `wgpu`, `tiny-skia`, `x11`, and `wayland` to match `iced 0.14` defaults. |
+| `wgpu` | yes | Enables the `iced/wgpu` and `iced_wgpu` GPU renderer path. |
+| `tiny-skia` | yes | Enables the `iced/tiny-skia`, `iced_tiny_skia`, and `tiny-skia` CPU software renderer path. |
+| `x11` | yes | Forwards `iced/x11` for X11 windowing and `softbuffer` support on Linux/Unix (no-op on macOS, Windows, and WASM). |
+| `wayland` | yes | Forwards `iced/wayland` for Wayland windowing and `softbuffer` support on Linux/Unix (no-op on macOS, Windows, and WASM). |
+| `web-colors` | no | Opt-in sRGB web-compatible color blending forwarded to `iced`, `iced_wgpu`, and `iced_graphics`. |
+| `tw-lint-warn` | no | Sets the default `tw!()` compile-time lint mode to warn on duplicate or shadowed utility classes. |
+| `tw-lint-deny` | no | Sets the default `tw!()` compile-time lint mode to fail compilation on duplicate or shadowed utility classes. |
 
 - **`wgpu` GPU path (zero-readback GPU compositing)**: renders 2D/3D transforms (with CSS `zoom` and inverse hit-testing), group opacity, all 18 `mix-blend-*` modes, masks (`mask-type` and `mask-mode`), all 20 CSS `filter` and `backdrop-filter` utilities (including cross-overlay frosted glass via `backdrop_host`), Gaussian `text-shadow`, pure-Rust vector SVG fill/stroke overrides (`svg_tw`), auto-clock keyframe animations (`animate-*` with `motion-reduce:animate-none`), and `will-change` pooled GPU texture pinning directly through WGSL shaders and a bounded 64 MiB GPU texture pool. After the Frame 0 device handshake, steady-state frames composite GPU-to-GPU via offscreen `wgpu` textures with **0 synchronous `screenshot()` CPU readbacks**, half-resolution downscaling for large blur radii, and linear-time cached `IssFlex`/`IssGrid` layout and `IssText` shaping.
 - **`tiny-skia` CPU path**: renders the same visual feature set through CPU offscreen layers when running without a GPU backend, in WebAssembly, or in offscreen parity tests.
 - **Desktop typography, backgrounds, interactivity, and accessibility**: `list-image-[url(...)]` / `list-image-none`, `bg-fixed` / `bg-local` / `bg-scroll`, `touch-action` directional pan and pinch filtering, `forced-color-adjust` W3C Forced Colors Mode remapping, `antialiased` / `subpixel-antialiased` (`swash` `DISABLE_HINTING` + optical contrast), OpenType `font-features-[...]` (`cosmic-text 0.15` `harfrust` tags + universal `IssText` shaping for `tnum`/`smcp`/`c2sc`/`sups`/`subs`/`zero`/`frac`/`afrc`/`ordn`), `snap-*` / `scroll-smooth`, live interactive `resize` handles, local and base64 `bg-[url(...)]` (`bg-cover`, `bg-contain`), `sticky`/`fixed` positioning, `user-select`, `accent-*` across native `Checkbox`/`Slider`/`ProgressBar`/`Toggler`/`Radio`, and `field-sizing-content` work identically on both backends.
 
-To build with `wgpu` only (omitting the `tiny-skia` CPU raster stack) or `tiny-skia` only (CPU / headless / WASM):
+To build with `wgpu` only (dropping `iced_tiny_skia` and the CPU software renderer backend; note that `iced_wgpu`'s `svg` feature still pulls `resvg`/`tiny-skia` transitively for SVG rasterization) or `tiny-skia` only (CPU / headless / WASM):
 
 ```toml
 [dependencies]
-# GPU-only build (zero tiny-skia dependency)
-iss = { version = "0.3", default-features = false, features = ["wgpu"] }
+# GPU-only build (drops iced_tiny_skia software backend; iced_wgpu svg still pulls resvg/tiny-skia)
+iss = { version = "0.3", default-features = false, features = ["wgpu", "x11", "wayland"] }
 
-# CPU / headless / WASM build
+# CPU / headless / WASM build (add "x11", "wayland" on Linux desktop)
 # iss = { version = "0.3", default-features = false, features = ["tiny-skia"] }
 ```
 
