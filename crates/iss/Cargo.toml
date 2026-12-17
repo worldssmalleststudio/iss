@@ -19,6 +19,7 @@ exclude = [
     "tests/perf_bench.rs",
     "examples/radial_inspector.rs",
     "examples/studio_bento.rs",
+    "examples/v03_launch_showcase.rs",
 ]
 
 [features]
@@ -62,4 +63,9 @@ required-features = ["wgpu"]
 [[example]]
 name = "v03_eye_test"
 path = "examples/v03_eye_test.rs"
+required-features = ["wgpu"]
+
+[[example]]
+name = "v03_launch_showcase"
+path = "examples/v03_launch_showcase.rs"
 required-features = ["wgpu"]
