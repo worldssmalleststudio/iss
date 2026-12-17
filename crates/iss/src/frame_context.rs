@@ -27,7 +27,7 @@ use crate::interactivity::CapturedVerticalRail;
 use crate::selector_ctx::SelectorTls;
 use crate::snap_scroll::ScrollContext;
 use crate::transforms::matrix::PerspectiveCtx;
-use crate::typography::shaper::{RawTextBuffer, RawTextCacheKey};
+use crate::typography::shaper::RawTextLruCache;
 use crate::typography::wrap::MeasureWidthEntry;
 use crate::widgets::text_and_controls::FieldWidthCacheKey;
 
@@ -1224,7 +1224,7 @@ pub(crate) struct FrameContext {
     pub(crate) inherited_typo_depth: Cell<u32>,
     pub(crate) inherited_typo_stack: RefCell<Vec<InheritedTypoFrame>>,
     pub(crate) bg_clip_text_stack: RefCell<Vec<crate::backgrounds::BgClipTextCtx>>,
-    pub(crate) raw_text_cache: RefCell<Vec<(RawTextCacheKey, RawTextBuffer)>>,
+    pub(crate) raw_text_cache: RefCell<RawTextLruCache>,
     pub(crate) frame_pinned_buffers: RefCell<Vec<Arc<ct::Buffer>>>,
     pub(crate) prev_frame_pinned_buffers: RefCell<Vec<Arc<ct::Buffer>>>,
     pub(crate) last_text_frame_redraw: Cell<Option<iced::time::Instant>>,
@@ -1330,7 +1330,7 @@ impl FrameContext {
             inherited_typo_depth: Cell::new(0),
             inherited_typo_stack: RefCell::new(Vec::new()),
             bg_clip_text_stack: RefCell::new(Vec::new()),
-            raw_text_cache: RefCell::new(Vec::new()),
+            raw_text_cache: RefCell::new(RawTextLruCache::new()),
             frame_pinned_buffers: RefCell::new(Vec::new()),
             prev_frame_pinned_buffers: RefCell::new(Vec::new()),
             last_text_frame_redraw: Cell::new(None),

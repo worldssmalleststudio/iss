@@ -11125,3 +11125,71 @@ fn item572_phase2c_dpr2_multi_svg_cache_no_thrashing_and_raster_accuracy() {
         "uncovered corner must remain black, got {bg_px:?}"
     );
 }
+
+/// Item 572 Phase 2D (PERF 4):
+/// Verify `whitespace-nowrap` `IssText` canonicalizes `RawTextCacheKey` across varying container
+/// widths (preventing duplicate shaping during flex probes and width animations) and that
+/// `iss::warm_text_faces` pre-warms font faces cleanly.
+#[test]
+fn item572_phase2d_nowrap_text_cache_canonicalization_and_font_warmup() {
+    iss::warm_text_faces(&[
+        Font::DEFAULT,
+        Font {
+            weight: Weight::Semibold,
+            ..Font::DEFAULT
+        },
+        Font {
+            weight: Weight::Bold,
+            ..Font::DEFAULT
+        },
+    ]);
+
+    #[cfg(feature = "wgpu")]
+    if let Some(renderer) = new_headless_wgpu_renderer() {
+        iss::_reset_raw_text_shape_stats();
+        let label = "Phase 2D Unique Wgpu Nowrap Label 0.3.0";
+        for max_w in [f32::INFINITY, 180.0, 260.0, 420.0] {
+            let mut elem: Element<'_, (), Theme, iced_wgpu::Renderer> = text_tw(
+                label,
+                tw!("text-[22px] font-semibold tracking-tight whitespace-nowrap tabular-nums"),
+            )
+            .into();
+            let mut tree = Tree::new(&elem);
+            let _ = elem.as_widget_mut().layout(
+                &mut tree,
+                &renderer,
+                &layout::Limits::new(Size::ZERO, Size::new(max_w, 64.0)),
+            );
+        }
+        let (shape_calls, _) = iss::_raw_text_shape_stats();
+        assert_eq!(
+            shape_calls, 1,
+            "wgpu whitespace-nowrap IssText laid out across 4 widths must shape once, got {shape_calls}"
+        );
+    }
+
+    #[cfg(feature = "tiny-skia")]
+    {
+        let renderer = iced_tiny_skia::Renderer::new(Font::DEFAULT, Pixels(16.0));
+        iss::_reset_raw_text_shape_stats();
+        let label = "Phase 2D Unique Skia Nowrap Label 0.3.0";
+        for max_w in [f32::INFINITY, 180.0, 260.0, 420.0] {
+            let mut elem: Element<'_, (), Theme, iced_tiny_skia::Renderer> = text_tw(
+                label,
+                tw!("text-[22px] font-semibold tracking-tight whitespace-nowrap tabular-nums"),
+            )
+            .into();
+            let mut tree = Tree::new(&elem);
+            let _ = elem.as_widget_mut().layout(
+                &mut tree,
+                &renderer,
+                &layout::Limits::new(Size::ZERO, Size::new(max_w, 64.0)),
+            );
+        }
+        let (shape_calls, _) = iss::_raw_text_shape_stats();
+        assert_eq!(
+            shape_calls, 1,
+            "tiny-skia whitespace-nowrap IssText laid out across 4 widths must shape once, got {shape_calls}"
+        );
+    }
+}

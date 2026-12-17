@@ -16,7 +16,7 @@ pub(crate) use extended::iss_text_cached_hash;
 pub(crate) use extended::{
     is_iss_text_tree, is_iss_text_tree_hidden, is_iss_text_tree_may_hide, read_iss_text_item_meta,
 };
-pub use shaper::end_text_frame;
+pub use shaper::{end_text_frame, warm_text_faces};
 pub use shaper::{_raw_text_shape_stats, _reset_raw_text_shape_stats};
 pub(crate) use list::{IssListItem, ListItemOverride};
 pub use list::IssList;
