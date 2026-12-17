@@ -2,7 +2,7 @@
 
 - **Viewport:** `480x320` (`1x` device scale factor; Page 13 verified at both `360x320` and `720x320`)
 - **HTML Reference:** Headless Chromium (`/usr/bin/helium-browser --headless=new`)
-- **Iced Renderer:** `iced_tiny_skia` offscreen (`iced 0.13`)
+- **Iced Renderer:** `iced_tiny_skia` offscreen (`iced 0.14`)
 - **Pinned Fonts:** Exact identical SIL OFL `Inter` (`400/500/600/700`) + `Liberation Serif` (`400/700/italic`) + `Liberation Mono` (`400/700/italic`) bytes loaded into both HTML `@font-face` and `iced_tiny_skia` `font_system`
 - **Pixel Tolerance:** `<= 8/255` per RGB channel (strict geometric + color fidelity)
 
