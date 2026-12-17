@@ -1036,12 +1036,10 @@ fn fill_axis_aligned_rect_analytical(
     canvas: &mut [[f32; 4]],
     w: usize,
     h: usize,
-    fx0: f32,
-    fy0: f32,
-    fx1: f32,
-    fy1: f32,
+    rect: [f32; 4],
     color: [f32; 4],
 ) {
+    let [fx0, fy0, fx1, fy1] = rect;
     if !fx0.is_finite()
         || !fy0.is_finite()
         || !fx1.is_finite()
@@ -1145,7 +1143,13 @@ fn rasterize_svg_scene_into_scratch(
             if let Some((bx0, by0, bx1, by1)) =
                 seg.axis_aligned_box(half_w, scene.line_cap, scene.line_cap)
             {
-                fill_axis_aligned_rect_analytical(&mut scratch.canvas, w, h, bx0, by0, bx1, by1, sc);
+                fill_axis_aligned_rect_analytical(
+                    &mut scratch.canvas,
+                    w,
+                    h,
+                    [bx0, by0, bx1, by1],
+                    sc,
+                );
                 continue;
             }
             let pad = half_w + 1.5;
@@ -1198,7 +1202,13 @@ fn rasterize_svg_scene_into_scratch(
                 let fy0 = *y * scale + ty;
                 let fx1 = (*x + *rw) * scale + tx;
                 let fy1 = (*y + *rh) * scale + ty;
-                fill_axis_aligned_rect_analytical(&mut scratch.canvas, w, h, fx0, fy0, fx1, fy1, fc);
+                fill_axis_aligned_rect_analytical(
+                    &mut scratch.canvas,
+                    w,
+                    h,
+                    [fx0, fy0, fx1, fy1],
+                    fc,
+                );
             }
             rect_fill_done = true;
             if stroke_rgba.is_none() {
